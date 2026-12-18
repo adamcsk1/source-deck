@@ -47,6 +47,5 @@ class LocalProfile internal constructor(private val store: DataStore<Preferences
         store.edit {
             if (encrypted == null) it.remove(profileKey) else it[profileKey] = encrypted
         }
-        Unit
     }
 }
