@@ -1,7 +1,27 @@
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     jacoco
+}
+
+val versionCodeTimestamp = ZonedDateTime.now(ZoneOffset.UTC)
+    .format(DateTimeFormatter.ofPattern("yyMMddHH", Locale.ROOT)).toInt()
+val appVersionName = providers.gradleProperty("appVersionName")
+    .orElse(providers.environmentVariable("VERSION_NAME"))
+    .orElse("1.0.0")
+
+val releaseKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH")
+val releaseKeystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS")
+val releaseKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD")
+
+base {
+    archivesName.set("source-deck")
 }
 
 android {
@@ -12,8 +32,8 @@ android {
         applicationId = "com.adamcsk1.sourcedeck"
         minSdk = 25
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = versionCodeTimestamp
+        versionName = appVersionName.get()
     }
 
     compileOptions {
@@ -28,6 +48,19 @@ android {
     buildTypes {
         debug {
             enableUnitTestCoverage = true
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            if (releaseKeystorePath.isPresent) {
+                signingConfig = signingConfigs.create("release") {
+                    storeFile = file(releaseKeystorePath.get())
+                    storePassword = releaseKeystorePassword.get()
+                    keyAlias = releaseKeyAlias.get()
+                    keyPassword = releaseKeyPassword.get()
+                }
+            }
         }
     }
 }

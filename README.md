@@ -31,12 +31,17 @@ Use JDK 25 and the Android SDK with platform `android-37.0`. Set `JAVA_HOME` and
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:assembleRelease
 .\gradlew.bat :app:lintDebug :app:testDebugUnitTest :app:verifyUnitCoverage
 ```
 
-On Linux or macOS, use `./gradlew` instead. The sideloadable APK is `app/build/outputs/apk/debug/app-debug.apk`.
+On Linux or macOS, use `./gradlew` instead. The sideloadable debug APK is `app/build/outputs/apk/debug/source-deck-debug.apk`.
 
-GitHub Actions runs lint and unit tests on pushes, pull requests and manual runs. JaCoCo requires at least 95% line coverage across the controller, webOS protocol, WebSocket transport and profile encryption. The Android UI and Keystore integration require device or emulator checks. The local reports are:
+The optimized release build produces `app/build/outputs/apk/release/source-deck-release-unsigned.apk`. For a signed `source-deck-release.apk`, supply `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` in the build environment. Keep the keystore outside this repository.
+
+The version name defaults to `1.0.0`. Override it with `-PappVersionName=1.2.3` or `VERSION_NAME` (the Gradle property wins). The version code is the UTC build hour in `yyMMddHH` format. Builds in the same UTC hour share a version code.
+
+GitHub Actions runs lint, unit tests and the debug build on pushes, pull requests and manual runs. JaCoCo requires at least 95% line coverage across the controller, webOS protocol, WebSocket transport and profile encryption. The Android UI and Keystore integration require device or emulator checks. The local reports are:
 
 - `app/build/reports/lint-results-debug.html`
 - `app/build/reports/tests/testDebugUnitTest/index.html`
