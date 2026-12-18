@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.adamcsk1.sourcedeck"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.adamcsk1.sourcedeck"
@@ -26,7 +26,8 @@ android {
 }
 
 dependencies {
-    implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel:2.11.0")
     implementation("androidx.tv:tv-material:1.1.0")
     implementation("androidx.datastore:datastore-preferences:1.2.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -75,7 +76,7 @@ private fun ReturnDialog(state: DeckState, onReturn: () -> Unit, cancel: () -> U
     Dialog(onDismissRequest = cancel) {
         Column(
             Modifier.width(420.dp).freshSelect().background(
-                Brush.verticalGradient(listOf(device.accent.copy(alpha = 0.9f), Panel, Ink)),
+                Brush.verticalGradient(listOf(lerp(Panel, device.accent, 0.85f), Panel, Ink)),
                 RoundedCornerShape(24.dp),
             ).padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -83,7 +84,7 @@ private fun ReturnDialog(state: DeckState, onReturn: () -> Unit, cancel: () -> U
         ) {
             Image(painterResource(device.art), null, Modifier.size(60.dp))
             Text(
-                target?.let(state::title) ?: "External input", fontSize = 24.sp,
+                target?.let(state::title) ?: "External input", fontSize = 24.sp, maxLines = 2,
                 fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center,
             )
             Text(
