@@ -301,4 +301,44 @@ class DeckTest {
         assertEquals(Problem.STORAGE, state.problem)
         assertEquals(Phase.READY, state.phase)
     }
+
+    @Test fun cancelledPairingCannotReplaceTheNextConnection() = runTest {
+        start()
+        deck.connect(address)
+        runCurrent()
+        inject(Reply.Prompt)
+        val first = link
+        deck.editConnection()
+        deck.connect("10.0.0.4")
+        runCurrent()
+        assertTrue(first.closed)
+        assertTrue(first.replies.trySend(registered).isFailure)
+        inject(home, Reply.Prompt)
+        advanceTimeBy(60_001)
+        assertEquals(Problem.PAIRING, state.problem)
+        assertEquals(Profile(), store.saved)
+    }
+
+    @Test fun reconnectAfterCleanCloseRecognizesManualReturnWithoutExtraSwitch() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away, Reply.Switched("switch-1"))
+        link.replies.close()
+        advanceTimeBy(1_001)
+        assertEquals(2, links.size)
+        inject(registered, Reply.Switched("switch-1"), sources, home)
+        assertEquals(stick.id, state.active)
+        assertNull(state.away)
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun failedCertificateInitializationDoesNotRetryOrRegister() = runTest {
+        val controller = Deck(backgroundScope, store) { _, _ -> throw java.security.KeyStoreException() }
+        runCurrent()
+        controller.connect(address)
+        runCurrent()
+        assertEquals(Problem.CERTIFICATE, controller.state.value.problem)
+        assertEquals(Phase.OFFLINE, controller.state.value.phase)
+        assertEquals(Profile(), store.saved)
+    }
 }
