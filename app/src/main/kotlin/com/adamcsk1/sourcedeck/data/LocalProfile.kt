@@ -4,25 +4,47 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.byteArrayPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
 import com.adamcsk1.sourcedeck.control.Profile
 import com.adamcsk1.sourcedeck.control.ProfileStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.security.KeyStore
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
-private val Context.settings by preferencesDataStore("sourcedeck")
+private val profileKey = byteArrayPreferencesKey("tv")
+private val deletion = ProfileDeletion()
+private val Context.settings by preferencesDataStore("sourcedeck", corruptionHandler = deletion.onCorruption)
 
-class LocalProfile internal constructor(private val store: DataStore<Preferences>, alias: String) : ProfileStore {
-    constructor(context: Context) : this(context.applicationContext.settings, "sourcedeck.tv")
+/** DataStore reads before every edit. Only a confirmed Forget may replace an unreadable file. */
+internal class ProfileDeletion {
+    private val forgetting = Mutex()
+    val onCorruption = ReplaceFileCorruptionHandler<Preferences> { error ->
+        if (!forgetting.isLocked) throw error
+        emptyPreferences()
+    }
 
-    private val profileKey = byteArrayPreferencesKey("tv")
+    suspend fun remove(store: DataStore<Preferences>) {
+        forgetting.withLock { store.edit { it.remove(profileKey) } }
+    }
+}
+
+class LocalProfile internal constructor(
+    private val store: DataStore<Preferences>,
+    alias: String,
+    private val reset: ProfileDeletion,
+) : ProfileStore {
+    constructor(context: Context) : this(context.applicationContext.settings, "sourcedeck.tv", deletion)
+
     private val cipher by lazy {
         val provider = "AndroidKeyStore"
         val keys = KeyStore.getInstance(provider).apply { load(null) }
@@ -43,9 +65,9 @@ class LocalProfile internal constructor(private val store: DataStore<Preferences
     }
 
     override suspend fun save(profile: Profile): Unit = withContext(Dispatchers.IO) {
-        val encrypted = if (profile.address.isBlank()) null else cipher.encrypt(profile)
-        store.edit {
-            if (encrypted == null) it.remove(profileKey) else it[profileKey] = encrypted
-        }
+        if (profile == Profile()) return@withContext reset.remove(store)
+        require(profile.address.isNotBlank())
+        val encrypted = cipher.encrypt(profile)
+        store.edit { it[profileKey] = encrypted }
     }
 }

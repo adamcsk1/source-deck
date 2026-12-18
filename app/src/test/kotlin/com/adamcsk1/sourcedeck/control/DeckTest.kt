@@ -731,6 +731,22 @@ class DeckTest {
         assertEquals(Phase.READY, state.phase)
     }
 
+    @Test fun confirmedForgetAfterLoadFailureCanBeRetried() = runTest {
+        store.saved = Profile(address, Pairing("pin", "saved"), stick.id)
+        store.broken = true
+        start()
+        assertEquals(StorageFailure.LOAD, state.storageFailure)
+        deck.forget(null)
+        runCurrent()
+        assertEquals(StorageFailure.DELETE, state.storageFailure)
+        assertEquals(address, store.saved.address)
+        store.broken = false
+        deck.forget(null)
+        runCurrent()
+        assertEquals(Profile(), store.saved)
+        assertEquals(Phase.SETUP, state.phase)
+    }
+
     @Test fun failedReplacementCannotHideScreenOrDeletePreviouslySavedTv() = runTest {
         ready()
         val original = store.saved
