@@ -46,7 +46,7 @@ Use JDK 25 and the Android SDK with platform `android-37.0`. Set `JAVA_HOME` and
 
 On Linux or macOS, use `./gradlew` instead. The sideloadable debug APK is `app/build/outputs/apk/debug/source-deck-debug.apk`.
 
-The optimized release build produces `app/build/outputs/apk/release/source-deck-release-unsigned.apk`. For a signed `source-deck-release.apk`, supply `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` in the build environment. Keep the keystore outside this repository.
+With no signing variables set, the optimized release build produces `app/build/outputs/apk/release/source-deck-release-unsigned.apk`. For a signed `source-deck-release.apk`, supply `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` in the build environment. Partial credentials block only release builds and report the missing variable names. Keep the keystore outside this repository.
 
 The version name defaults to `1.0.0`. Override it with `-PappVersionName=1.2.3` or `VERSION_NAME` (the Gradle property wins). The version code is the UTC build hour in `yyMMddHH` format. Builds in the same UTC hour share a version code.
 

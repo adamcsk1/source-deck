@@ -15,10 +15,10 @@ val appVersionName = providers.gradleProperty("appVersionName")
     .orElse(providers.environmentVariable("VERSION_NAME"))
     .orElse("1.0.0")
 
-val releaseKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH")
-val releaseKeystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD")
-val releaseKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS")
-val releaseKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD")
+val signingVariables = listOf(
+    "ANDROID_KEYSTORE_PATH", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD",
+).associateWith { providers.environmentVariable(it) }
+val missingSigning = signingVariables.filterValues { it.orNull.isNullOrBlank() }.keys
 
 base {
     archivesName.set("source-deck")
@@ -53,15 +53,22 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            if (releaseKeystorePath.isPresent) {
+            if (missingSigning.isEmpty()) {
                 signingConfig = signingConfigs.create("release") {
-                    storeFile = file(releaseKeystorePath.get())
-                    storePassword = releaseKeystorePassword.get()
-                    keyAlias = releaseKeyAlias.get()
-                    keyPassword = releaseKeyPassword.get()
+                    storeFile = file(signingVariables.getValue("ANDROID_KEYSTORE_PATH").get())
+                    storePassword = signingVariables.getValue("ANDROID_KEYSTORE_PASSWORD").get()
+                    keyAlias = signingVariables.getValue("ANDROID_KEY_ALIAS").get()
+                    keyPassword = signingVariables.getValue("ANDROID_KEY_PASSWORD").get()
                 }
             }
         }
+    }
+}
+
+if (missingSigning.isNotEmpty() && signingVariables.values.any { it.isPresent }) {
+    val message = "Incomplete release signing. Missing: ${missingSigning.joinToString()}"
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+        doFirst { throw GradleException(message) }
     }
 }
 
