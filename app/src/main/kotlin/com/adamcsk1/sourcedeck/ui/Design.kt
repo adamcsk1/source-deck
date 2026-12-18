@@ -72,7 +72,7 @@ val Device.accent get() = when (this) {
 @Composable
 fun Brand() {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Image(painterResource(R.drawable.ic_launcher), null, Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)))
+        Image(painterResource(R.drawable.source_mark), null, Modifier.size(32.dp))
         Text(stringResource(R.string.app_name), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
     }
 }
