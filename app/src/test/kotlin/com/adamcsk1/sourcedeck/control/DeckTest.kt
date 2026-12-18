@@ -3,6 +3,7 @@ package com.adamcsk1.sourcedeck.control
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -21,6 +22,7 @@ class DeckTest {
     private val away = Reply.Foreground(game.appId)
     private val registered = Reply.Registered("saved")
     private val store = Memory()
+    private val recovery = MutableStateFlow<SavedRecovery?>(null)
     private val links = mutableListOf<Link>()
     private val link get() = links.last()
     private lateinit var deck: Deck
@@ -56,7 +58,7 @@ class DeckTest {
     }
 
     private fun TestScope.start() {
-        deck = Deck(backgroundScope, store) { _, pin, key ->
+        deck = Deck(backgroundScope, store, recovery) { _, pin, key ->
             Link(pin, key).apply {
                 if (pin == null) {
                     assertNull(key)
@@ -297,6 +299,48 @@ class DeckTest {
         inject(registered)
         assertEquals("ssap://com.webos.service.tvpower/power/turnOnScreen", link.commands.first().getString("uri"))
         inject(Reply.ScreenChanged("screen-2"))
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun restoredLegacyWakeWaitsForFreshOkAndClearsAfterSuccess() = runTest {
+        ready()
+        deck.turnScreenOff()
+        inject(Reply.Rejected("screen-1", missingService = true), Reply.ScreenChanged("screen-legacy-2"))
+        deck.turnScreenOn()
+        start()
+        inject(registered, sources, home)
+        assertTrue(state.wakeDialog)
+        assertEquals(2, link.commands.size)
+        deck.turnScreenOn()
+        assertEquals("ssap://com.webos.service.tv.power/turnOnScreen", link.commands.last().getString("uri"))
+        inject(Reply.ScreenChanged("screen-legacy-1"))
+        assertNull(recovery.value)
+    }
+
+    @Test fun restoredReturnUsesSamePortButNeverReplaysTheOldCommand() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        start()
+        inject(registered, sources, away)
+        assertEquals(game.id, state.away)
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+        inject(home)
+        assertNull(recovery.value)
+    }
+
+    @Test fun taskStateIsDiscardedForAnotherTvOrPort() = runTest {
+        ready()
+        deck.select(game.id)
+        val saved = recovery.value!!
+        assertNull(saved.restore(store.saved.copy(home = game.id)))
+        assertNull(saved.restore(store.saved.copy(address = "10.0.0.9")))
+        store.saved = store.saved.copy(pairing = Pairing("different", "other"))
+        start()
+        inject(registered, sources, home)
+        assertNull(recovery.value)
         assertFalse(state.hasDialog)
     }
 

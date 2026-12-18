@@ -15,11 +15,6 @@ enum class Problem {
     ADDRESS, UNREACHABLE, CERTIFICATE, PAIRING, INPUTS, SWITCH, TIMEOUT, SCREEN_OFF, SCREEN_ON, SCREEN_TIMEOUT
 }
 
-sealed interface Recovery {
-    data class Return(val away: String, val home: String, val departed: Boolean = false) : Recovery
-    data class Wake(val legacy: Boolean) : Recovery
-}
-
 private sealed interface Operation {
     data class Switch(val target: String) : Operation
     data class Return(val home: String) : Operation
@@ -58,13 +53,19 @@ data class DeckState(
 class Deck(
     private val scope: CoroutineScope,
     private val store: ProfileStore,
+    private val savedRecovery: MutableStateFlow<SavedRecovery?> = MutableStateFlow(null),
     private val open: (address: String, pin: String?, key: String?) -> TvLink,
 ) {
     private val mutable = MutableStateFlow(DeckState())
     val state = mutable.asStateFlow()
     private var screen: DeckState
         get() = mutable.value
-        set(value) { mutable.value = value }
+        set(value) {
+            if (value.recovery != mutable.value.recovery) {
+                savedRecovery.value = value.recovery?.let { SavedRecovery.capture(value.profile, it) }
+            }
+            mutable.value = value
+        }
 
     private val saves = Channel<Profile>(Channel.CONFLATED)
     private var connection: Job? = null
@@ -108,7 +109,10 @@ class Deck(
                 screen = DeckState(phase = Phase.OFFLINE, storageFailure = StorageFailure.LOAD)
                 return@launch
             }
-            screen = DeckState(saved, Phase.SETUP)
+            val recovery = savedRecovery.value?.restore(saved)
+            if (recovery == null) savedRecovery.value = null
+            legacyPanel = (recovery as? Recovery.Wake)?.legacy == true
+            screen = DeckState(saved, Phase.SETUP, recovery = recovery)
             if (saved.address.isNotEmpty()) connect(saved.address)
         }
     }
@@ -408,6 +412,7 @@ class Deck(
 
     fun forget() {
         if (screen.phase == Phase.FORGETTING) return
+        savedRecovery.value = null
         editConnection()
         // Keep the previous profile until the serialized writer confirms deletion.
         screen = screen.copy(phase = Phase.FORGETTING, storageFailure = null)
