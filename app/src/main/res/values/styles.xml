@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.SourceDeck" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#080F1D</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:colorAccent">#57E1CE</item>
+    </style>
+</resources>
