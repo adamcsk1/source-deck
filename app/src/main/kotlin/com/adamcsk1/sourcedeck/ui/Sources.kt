@@ -24,13 +24,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.Text
+import com.adamcsk1.sourcedeck.R
 import com.adamcsk1.sourcedeck.control.*
 
+private const val SCREEN_TILE = "action:screen-off"
+
 @Composable
-fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit) {
+fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit, screenOff: () -> Unit) {
     var focusedId by remember { mutableStateOf<String?>(null) }
     val device = state.inputs.find { it.id == focusedId }?.let(state::icon)
-    val accent by animateColorAsState(device?.accent ?: Mint, tween(360), label = "ambient color")
+    val panelFocused = focusedId == SCREEN_TILE
+    val accent by animateColorAsState(if (panelFocused) Twilight else device?.accent ?: Mint, tween(360), label = "ambient color")
     val first = state.visible.firstOrNull { it.id != state.active } ?: state.visible.firstOrNull()
     Column(
         Modifier.fillMaxSize().drawBehind {
@@ -75,11 +79,20 @@ fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 items(state.visible, key = { it.id }) { input ->
-                    SourceCard(
-                        input, state.title(input), state.icon(input), state.active == input.id,
+                    val icon = state.icon(input)
+                    DeckCard(
+                        input.port, state.title(input), icon.art, icon.accent,
+                        active = state.active == input.id,
+                        offline = input.connected == false && state.active != input.id,
                         autoFocus = input == first && focusedId == null,
                         onFocus = { focusedId = input.id },
                         onClick = { select(input.id) },
+                    )
+                }
+                item(key = SCREEN_TILE) {
+                    DeckCard(
+                        "DISPLAY", "Screen Off", R.drawable.ic_screen_off, Twilight,
+                        onFocus = { focusedId = SCREEN_TILE }, onClick = screenOff,
                     )
                 }
             }
@@ -92,7 +105,12 @@ fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit
             if (state.problem != null) {
                 Caption(state.problem.message(), Warning)
             } else {
-                KeyHint("OK", if (focusedId == state.active && state.active != null) "Current input" else "Switch input")
+                val action = when {
+                    panelFocused -> "Turn off screen · Press OK again to wake"
+                    focusedId == state.active && state.active != null -> "Current input"
+                    else -> "Switch input"
+                }
+                KeyHint("OK", action)
                 Spacer(Modifier.width(10.dp))
                 KeyHint("Back", "Exit")
             }
@@ -111,20 +129,20 @@ private fun KeyHint(button: String, label: String) {
 }
 
 @Composable
-private fun SourceCard(
-    input: Input,
+private fun DeckCard(
+    caption: String,
     title: String,
-    device: Device,
-    active: Boolean,
-    autoFocus: Boolean,
+    art: Int,
+    accent: Color,
+    active: Boolean = false,
+    offline: Boolean = false,
+    autoFocus: Boolean = false,
     onFocus: () -> Unit,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val progress by animateFloatAsState(if (focused) 1f else 0f, tween(180), label = "source focus")
     val shape = RoundedCornerShape(18.dp)
-    val offline = input.connected == false && !active
-    val accent = device.accent
     Box(
         Modifier.aspectRatio(1.95f).zIndex(progress).scale(1f + 0.07f * progress)
             .shadow((18 * progress).dp, shape, ambientColor = accent, spotColor = accent)
@@ -146,7 +164,7 @@ private fun SourceCard(
             .padding(horizontal = 17.dp, vertical = 13.dp),
     ) {
         Text(
-            if (title.equals(input.port, true)) "EXTERNAL" else input.port,
+            if (title.equals(caption, true)) "EXTERNAL" else caption,
             color = Color.White.copy(alpha = 0.84f), fontSize = 12.sp, letterSpacing = 1.sp,
             fontWeight = FontWeight.SemiBold,
         )
@@ -160,9 +178,9 @@ private fun SourceCard(
                 Text(if (active) "Active" else "Disconnected", color = Color.White, fontSize = 11.sp)
             }
         }
-        val wide = device == Device.FIRE_TV || device == Device.APPLE_TV
+        val wide = art == R.drawable.ic_amazonfiretv || art == R.drawable.ic_appletv
         Image(
-            painterResource(device.art), contentDescription = null,
+            painterResource(art), contentDescription = null,
             modifier = Modifier.align(Alignment.Center).offset(y = (-4).dp).size(if (wide) 80.dp else 51.dp),
         )
         Text(

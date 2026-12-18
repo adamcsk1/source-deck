@@ -32,6 +32,7 @@ val Panel = Color(0xFF152338)
 val Mist = Color(0xFFB4C3D9)
 val Mint = Color(0xFF62EAD0)
 val Warning = Color(0xFFFFB69B)
+val Twilight = Color(0xFF6950BD)
 
 val Device.art get() = when (this) {
     Device.PLAYSTATION -> R.drawable.ic_playstation

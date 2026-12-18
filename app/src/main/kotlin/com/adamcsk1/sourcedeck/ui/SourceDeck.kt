@@ -20,7 +20,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
+import com.adamcsk1.sourcedeck.R
 import com.adamcsk1.sourcedeck.control.*
 
 @Composable
@@ -41,7 +43,7 @@ fun SourceDeck(deck: Deck) {
     val state by deck.state.collectAsState()
     var settings by remember { mutableStateOf(false) }
     val connecting = state.phase == Phase.CONNECTING || state.phase == Phase.PAIRING
-    BackHandler(connecting && state.away == null) { deck.editConnection() }
+    BackHandler(connecting && !state.hasDialog) { deck.editConnection() }
     Box(
         Modifier.fillMaxSize().freshSelect().background(
             Brush.linearGradient(listOf(Color(0xFF11243B), Ink, Color(0xFF080C18))),
@@ -49,16 +51,17 @@ fun SourceDeck(deck: Deck) {
     ) {
         when {
             state.phase == Phase.SETUP -> AddressScreen(state) { deck.connect(it) }
-            state.phase != Phase.READY && state.away == null -> ConnectionScreen(state, deck)
+            state.phase != Phase.READY && !state.hasDialog -> ConnectionScreen(state, deck)
             settings -> Settings(state, deck) { settings = false }
-            state.home == null && state.away == null -> {
+            state.home == null && !state.hasDialog -> {
                 if (state.inputs.any { it.hdmi }) HomePicker(state, deck::chooseHome)
                 else NoPorts(state, deck)
             }
-            else -> Sources(state, { settings = true }, deck::select)
+            else -> Sources(state, { settings = true }, deck::select, deck::turnScreenOff)
         }
-        if (state.away != null) {
-            ReturnDialog(state, deck::returnToFireTV, deck::cancelReturn)
+        if (state.hasDialog) {
+            val restore = if (state.wakeDialog) deck::turnScreenOn else deck::returnToFireTV
+            ReturnDialog(state, restore, deck::cancelReturn)
         }
     }
 }
@@ -71,29 +74,36 @@ private fun ReturnDialog(state: DeckState, onReturn: () -> Unit, cancel: () -> U
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = previous }
     }
+    val wake = state.wakeDialog
     val target = state.inputs.find { it.id == state.away }
     val device = target?.let(state::icon) ?: Device.INPUT
-    Dialog(onDismissRequest = cancel) {
+    val accent = if (wake) Twilight else device.accent
+    val hint = if (wake) "Press OK on your Fire TV remote to turn the screen back on."
+        else "Press OK on your Fire TV remote to switch back, even while another input is on screen."
+    Dialog(
+        onDismissRequest = cancel,
+        properties = DialogProperties(dismissOnBackPress = !wake || state.problem != null, dismissOnClickOutside = !wake),
+    ) {
         Column(
             Modifier.width(420.dp).freshSelect().background(
-                Brush.verticalGradient(listOf(lerp(Panel, device.accent, 0.85f), Panel, Ink)),
+                Brush.verticalGradient(listOf(lerp(Panel, accent, 0.85f), Panel, Ink)),
                 RoundedCornerShape(24.dp),
             ).padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Image(painterResource(device.art), null, Modifier.size(60.dp))
+            Image(painterResource(if (wake) R.drawable.ic_screen_off else device.art), null, Modifier.size(60.dp))
             Text(
-                target?.let(state::title) ?: "External input", fontSize = 24.sp, maxLines = 2,
+                if (wake) "Screen Off" else target?.let(state::title) ?: "External input", fontSize = 24.sp, maxLines = 2,
                 fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center,
             )
             Text(
-                state.problem?.message() ?: "Press OK on your Fire TV remote to switch back, even while another input is on screen.",
+                state.problem?.message() ?: hint,
                 color = if (state.problem == null) Color.White else Warning,
                 textAlign = TextAlign.Center, fontSize = 15.sp, lineHeight = 21.sp,
             )
-            Action("Return to Fire TV", Modifier.fillMaxWidth().initialFocus(), primary = true, onClick = onReturn)
-            Action("Cancel", Modifier.fillMaxWidth(), onClick = cancel)
+            Action(if (wake) "Screen On" else "Return to Fire TV", Modifier.fillMaxWidth().initialFocus(), primary = true, onClick = onReturn)
+            if (!wake) Action("Cancel", Modifier.fillMaxWidth(), onClick = cancel)
         }
     }
 }

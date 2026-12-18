@@ -19,6 +19,7 @@ SourceDeck lists external inputs reported by webOS, not installed apps. Use **Se
 - Use the D-pad to focus a card and press **OK** to switch.
 - Release the button. When you want to return, press **OK** once more on the **Fire TV remote**. The return button has focus even when you can't see it.
 - **Back** or **Cancel** dismisses the return dialog without sending another switch request. Switching back with the LG remote also dismisses it when webOS reports the change.
+- Choose **Screen Off** to blank the LG panel while keeping the TV, audio and current input active. Release **OK** and press it again to wake the panel. **Screen On** is the only button in this dialog. If your TV denies screen control after an upgrade, select **Settings > Pair again**.
 
 One-press return depends on Fire OS keeping the app active and delivering remote input while another HDMI input is visible. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. Test this on your hardware after leaving another input active for a few minutes.
 
