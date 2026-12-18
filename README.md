@@ -29,6 +29,7 @@ SourceDeck lists external inputs reported by webOS, not installed apps. Use **Se
 - Release the button. When you want to return, press **OK** once more on the **Fire TV remote**. The return button has focus even when you can't see it.
 - **Back** or **Cancel** dismisses the return dialog without sending another switch request. Switching back with the LG remote also dismisses it when webOS reports the change.
 - Choose **Screen Off** to blank the LG panel while keeping the TV, audio and current input active. Release **OK** and press it again to wake the panel. **Screen On** is the only button in this dialog. If your TV denies screen control after an upgrade, select **Settings > Pair again**.
+- If pairing fails, the certificate changes, or the TV repeatedly rejects wake requests, use the LG remote to wake the panel. **Restore screen control** lets you repair the connection. After renewing permissions on the same TV, press **OK** again to send a new wake request. A replacement certificate never inherits the previous TV's wake request.
 
 One-press return depends on Fire OS keeping the app active and delivering remote input while another HDMI input is visible. When Android restores the task, SourceDeck restores the recovery button for the same paired TV and waits for a new OK press. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. Test this on your hardware after leaving another input active for a few minutes.
 

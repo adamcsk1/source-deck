@@ -161,12 +161,15 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
     SplitScreen(
         title = when (state.phase) {
             Phase.PAIRING -> "Approve on your TV"
-            Phase.OFFLINE -> "Can’t connect"
+            Phase.OFFLINE -> if (state.repairingWake) "Restore screen control" else "Can’t connect"
             else -> "Connecting…"
         },
         description = state.problem?.message()
             ?: "Accept any connection request on your LG TV using the LG remote.",
-        extra = { Caption("LG webOS  ·  ${state.address}", Mint) },
+        extra = {
+            Caption("LG webOS  ·  ${state.address}", Mint)
+            if (state.repairingWake) Caption("Use the LG remote to wake the TV. After reconnecting, press OK on Screen On.")
+        },
     ) {
         if (offline) {
             Action("Try again", Modifier.fillMaxWidth().initialFocus()) { deck.connect(state.address) }

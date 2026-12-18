@@ -98,6 +98,23 @@ class RemoteFlowTest {
         assertEquals(listOf("turnOffScreen", "turnOnScreen", "turnOnScreen"), commands)
     }
 
+    @Test fun repeatedWakeDenialOpensRepairAndPairAgainRequiresFreshOk() {
+        launch()
+        ui.runOnIdle { rejectWake = true }
+        press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER, KEYCODE_DPAD_CENTER, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Restore screen control").assertExists()
+        ui.onNodeWithText("Try again").assertIsFocused()
+        press(KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Pair again").assertIsFocused()
+        ui.runOnIdle { rejectWake = false }
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Screen On").assertIsFocused()
+        ui.onNodeWithText("Cancel").assertDoesNotExist()
+        assertEquals(listOf("turnOffScreen", "turnOnScreen", "turnOnScreen"), commands)
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Screen On").assertDoesNotExist()
+    }
+
     @Test fun freshOkReturnsAndBackDismissesWithoutAnExtraSwitch() {
         launch()
         press(KEYCODE_DPAD_CENTER)

@@ -43,13 +43,17 @@ fun SourceDeck(deck: Deck) {
     val state by deck.state.collectAsState()
     var settings by remember(state.phase) { mutableStateOf(false) }
     val connecting = state.phase == Phase.CONNECTING || state.phase == Phase.PAIRING || state.phase == Phase.VERIFYING
-    BackHandler(connecting && !state.hasDialog) { deck.editConnection() }
+    BackHandler(connecting && (!state.hasDialog || state.repairingWake)) { deck.editConnection() }
     BackHandler(state.phase == Phase.FORGETTING) {}
     Box(
         Modifier.fillMaxSize().freshSelect().background(
             Brush.linearGradient(listOf(Color(0xFF11243B), Ink, Color(0xFF080C18))),
         ),
     ) {
+        if (state.repairingWake) {
+            ConnectionScreen(state, deck)
+            return@Box
+        }
         when {
             state.phase == Phase.SETUP -> AddressScreen(state) { deck.connect(it) }
             state.phase != Phase.READY && !state.hasDialog -> ConnectionScreen(state, deck)

@@ -241,6 +241,83 @@ class DeckTest {
         assertNull(state.problem)
     }
 
+    @Test fun rejectedWakeRegistrationCanRenewPermissionsButNeedsFreshOk() = runTest {
+        ready()
+        deck.turnScreenOff()
+        inject(Reply.Rejected("screen-1", missingService = true), Reply.ScreenChanged("screen-legacy-2"))
+        link.close()
+        runCurrent()
+        deck.turnScreenOn()
+        runCurrent()
+        inject(Reply.Rejected(WebOs.REGISTER))
+        assertTrue(state.repairingWake)
+        deck.turnScreenOn()
+        deck.connect("10.0.0.9", pairAgain = true)
+        assertEquals(Phase.OFFLINE, state.phase)
+        deck.connect(address, pairAgain = true)
+        runCurrent()
+        assertEquals("pin", link.pin)
+        assertNull(link.key)
+        inject(Reply.Prompt, Reply.Registered("renewed"))
+        assertFalse(state.repairingWake)
+        assertTrue(state.wakeDialog)
+        assertEquals(2, link.commands.size)
+        deck.turnScreenOn()
+        assertEquals("ssap://com.webos.service.tv.power/turnOnScreen", link.commands.last().getString("uri"))
+    }
+
+    @Test fun changedCertificateDuringWakeNeverTransfersRecoveryToReplacement() = runTest {
+        store.saved = Profile(address, Pairing("old-pin", "saved"), stick.id)
+        start()
+        inject(registered, home, sources)
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        link.replies.close(SSLHandshakeException("changed"))
+        runCurrent()
+        assertTrue(state.repairingWake)
+        deck.reviewCertificate()
+        runCurrent()
+        assertEquals(Phase.VERIFYING, state.phase)
+        deck.trustCertificate("pin")
+        runCurrent()
+        assertNull(link.key)
+        inject(registered, home, sources)
+        assertFalse(state.hasDialog)
+        assertFalse(state.repairingWake)
+        assertNull(recovery.value)
+        assertEquals(2, link.commands.size)
+    }
+
+    @Test fun repeatedWakeDenialOffersRepairWithoutRetryLoop() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        inject(Reply.Rejected("screen-2"))
+        assertFalse(state.repairingWake)
+        deck.turnScreenOn()
+        inject(Reply.Rejected("screen-2"), Reply.Rejected("screen-3"))
+        assertTrue(state.repairingWake)
+        advanceTimeBy(60_000)
+        assertEquals(1, links.size)
+        deck.connect(address)
+        runCurrent()
+        inject(registered)
+        assertTrue(state.wakeDialog)
+        assertEquals(2, link.commands.size)
+    }
+
+    @Test fun cancellingReturnPreservesCertificateFailureAndReviewAction() = runTest {
+        ready()
+        deck.select(game.id)
+        link.replies.close(SSLHandshakeException("changed"))
+        runCurrent()
+        deck.cancelReturn()
+        assertEquals(Problem.CERTIFICATE, state.problem)
+        deck.reviewCertificate()
+        runCurrent()
+        assertEquals(Phase.VERIFYING, state.phase)
+    }
+
     @Test fun unsupportedPanelServiceFallsBackOnceAndUsesSameServiceToWake() = runTest {
         ready()
         deck.turnScreenOff()

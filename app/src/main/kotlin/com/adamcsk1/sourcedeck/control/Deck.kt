@@ -23,7 +23,7 @@ private sealed interface Operation {
     data object ScreenOn : Operation
 }
 
-private data class Pending(val operation: Operation, val request: String? = null) {
+private data class Pending(val operation: Operation, val request: String? = null, val retryingWake: Boolean = false) {
     val restoring get() = operation is Operation.Return || operation == Operation.ScreenOn
 }
 
@@ -33,6 +33,7 @@ data class DeckState(
     val inputs: List<Input> = emptyList(),
     val active: String? = null,
     val recovery: Recovery? = null,
+    val repairingWake: Boolean = false,
     val problem: Problem? = null,
     val storageFailure: StorageFailure? = null,
     internal val stored: Profile = Profile(),
@@ -45,7 +46,7 @@ data class DeckState(
     val hasDialog get() = recovery != null
     val recoveryStored get() = !savingRecovery && profile.sameRecovery(stored)
     val savedAddress get() = stored.address.ifEmpty { null }
-    val canForget get() = recoveryStored && address == savedAddress
+    val canForget get() = !hasDialog && recoveryStored && address == savedAddress
     val home = profile.home?.takeIf { id -> inputs.any { it.id == id && it.hdmi } }
     val visible = inputs.filter {
         profile.showDisconnected || it.connected != false || it.id == home || it.id == active
@@ -139,18 +140,22 @@ class Deck(
     }
 
     fun reviewCertificate() {
-        if (screen.problem == Problem.CERTIFICATE && !screen.hasDialog) startConnection(screen.address, null, null)
+        if (screen.problem == Problem.CERTIFICATE) startConnection(screen.address, null, null)
     }
 
     fun trustCertificate(fingerprint: String) {
         if (screen.phase == Phase.VERIFYING && screen.certificate == fingerprint) {
+            // A replacement certificate identifies a different TV. Never transfer its predecessor's wake.
+            if (screen.repairingWake && fingerprint != screen.profile.pairing?.fingerprint) {
+                screen = screen.copy(recovery = null, repairingWake = false)
+            }
             startConnection(screen.address, fingerprint, null)
         }
     }
 
     private fun startConnection(address: String, pin: String?, key: String?) {
         if (screen.phase == Phase.FORGETTING || screen.phase == Phase.LOADING || screen.storageFailure == StorageFailure.LOAD) return
-        if (screen.hasDialog && key == null) return
+        if (screen.hasDialog && (address != screen.profile.address || key == null && !screen.repairingWake)) return
         if (!isLocalAddress(address)) {
             screen = screen.copy(problem = Problem.ADDRESS)
             return
@@ -159,7 +164,7 @@ class Deck(
         disconnect()
         if (key == null) {
             clearPending()
-            legacyPanel = false
+            if (!screen.repairingWake) legacyPanel = false
             screen = screen.copy(inputs = emptyList(), active = null)
         }
         screen = screen.copy(address = address, certificate = null, phase = Phase.CONNECTING, problem = null)
@@ -198,7 +203,9 @@ class Deck(
                     stable?.cancel()
                 }
                 disconnect()
-                screen = screen.copy(phase = Phase.OFFLINE, problem = issue)
+                val repair = screen.wakeDialog && (screen.repairingWake || issue != Problem.UNREACHABLE)
+                if (repair) clearPending()
+                screen = screen.copy(phase = Phase.OFFLINE, problem = issue, repairingWake = repair)
                 if (issue != Problem.UNREACHABLE || clientKey == null || retries >= 3) break
                 delay(1_000L shl retries++)
             }
@@ -233,7 +240,7 @@ class Deck(
         if (recovering) {
             // A paired TV can restore the panel or the verified port without listing any inputs.
             if (candidate != screen.profile) save(candidate)
-            screen = screen.copy(phase = Phase.READY)
+            screen = screen.copy(phase = Phase.READY, repairingWake = false)
             pending?.let { send(it.operation) }
         }
         if (!socket.send(WebOs.foreground()) || !socket.send(WebOs.inputs())) return Problem.UNREACHABLE
@@ -245,7 +252,13 @@ class Deck(
                 is Reply.Sources -> acceptInputs(reply.inputs)
                 is Reply.Switched -> complete(reply.request)
                 is Reply.ScreenChanged -> complete(reply.request)
-                is Reply.Rejected -> reject(reply)
+                is Reply.Rejected -> {
+                    val attempt = pending
+                    if (attempt?.request == reply.request && attempt.retryingWake && (!reply.missingService || legacyPanel)) {
+                        return Problem.SCREEN_ON
+                    }
+                    reject(reply)
+                }
                 else -> Unit
             }
         }
@@ -349,7 +362,7 @@ class Deck(
     }
 
     fun turnScreenOn() {
-        if (screen.wakeDialog) restore(Operation.ScreenOn)
+        if (screen.wakeDialog && !screen.repairingWake) restore(Operation.ScreenOn)
     }
 
     private fun restore(operation: Operation) {
@@ -363,6 +376,7 @@ class Deck(
 
     private fun send(operation: Operation) {
         clearPending()
+        val retryingWake = operation == Operation.ScreenOn && screen.problem == Problem.SCREEN_ON
         screen = screen.copy(problem = null)
         val prefix = when (operation) {
             is Operation.Switch, is Operation.Return -> "switch-"
@@ -374,7 +388,7 @@ class Deck(
             is Operation.Return -> WebOs.switch(request, operation.home)
             else -> WebOs.screen(request, on = operation == Operation.ScreenOn, legacy = legacyPanel)
         }
-        val attempt = Pending(operation, request)
+        val attempt = Pending(operation, request, retryingWake)
         pending = attempt
         if (link?.send(message) != true) {
             // A refused enqueue is a dead link, not a TV rejection. Reuse the bounded reconnect loop.
@@ -428,7 +442,7 @@ class Deck(
     fun cancelReturn() {
         if (screen.recovery !is Recovery.Return) return
         clearPending()
-        screen = screen.copy(recovery = null, problem = null)
+        screen = screen.copy(recovery = null, problem = screen.problem.takeUnless { it == Problem.SWITCH || it == Problem.TIMEOUT })
     }
 
     fun editConnection() {
@@ -437,7 +451,8 @@ class Deck(
         link = null
         legacyPanel = false
         screen = screen.copy(
-            phase = Phase.SETUP, inputs = emptyList(), active = null, recovery = null, problem = null, certificate = null,
+            phase = Phase.SETUP, inputs = emptyList(), active = null, recovery = null, repairingWake = false,
+            problem = null, certificate = null,
         )
     }
 
