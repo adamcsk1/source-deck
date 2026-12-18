@@ -386,6 +386,48 @@ class DeckTest {
         assertEquals(listOf(game.id, game.id, stick.id, stick.id), link.switches)
     }
 
+    @Test fun lateSwitchRejectionCannotUndoObservedDeparture() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away, Reply.Rejected("switch-1"))
+        assertEquals(game.id, state.away)
+        deck.returnToFireTV()
+        assertEquals(listOf(game.id, stick.id), link.switches)
+        inject(home)
+        assertNull(recovery.value)
+    }
+
+    @Test fun refusedWakeEnqueueReplaysOnceAfterRegistration() = runTest {
+        ready()
+        deck.turnScreenOff()
+        inject(Reply.ScreenChanged("screen-1"))
+        link.writable = false
+        deck.turnScreenOn()
+        deck.turnScreenOn()
+        advanceTimeBy(1_001)
+        assertEquals(2, links.size)
+        assertTrue(link.commands.isEmpty())
+        inject(registered)
+        assertEquals("ssap://com.webos.service.tvpower/power/turnOnScreen", link.commands.first().getString("uri"))
+        assertEquals(3, link.commands.size)
+        inject(Reply.ScreenChanged("screen-3"))
+        assertFalse(state.wakeDialog)
+    }
+
+    @Test fun okBetweenSocketCloseAndDisconnectHandlingStillReturns() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        link.writable = false
+        link.close()
+        deck.returnToFireTV()
+        advanceTimeBy(1_001)
+        inject(registered)
+        assertEquals(listOf(stick.id), link.switches)
+        inject(Reply.Switched("switch-3"))
+        assertFalse(state.hasDialog)
+    }
+
     @Test fun timeoutPreservesBlindReturnAndSendFailureAllowsRetry() = runTest {
         ready()
         link.writable = false

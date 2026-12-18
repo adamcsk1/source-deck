@@ -353,9 +353,11 @@ class Deck(
             is Operation.Return -> WebOs.switch(request, operation.home)
             else -> WebOs.screen(request, on = operation == Operation.ScreenOn, legacy = legacyPanel)
         }
-        pending = Pending(operation, request)
+        val attempt = Pending(operation, request)
+        pending = attempt
         if (link?.send(message) != true) {
-            reject(Reply.Rejected(request))
+            // A refused enqueue is a dead link, not a TV rejection. Reuse the bounded reconnect loop.
+            if (attempt.restoring) link?.close() else reject(Reply.Rejected(request))
             return
         }
         deadline = scope.launch {
@@ -387,7 +389,10 @@ class Deck(
         }
         clearPending()
         screen = when (operation) {
-            is Operation.Switch -> screen.copy(recovery = null, problem = Problem.SWITCH)
+            is Operation.Switch -> screen.copy(
+                recovery = (screen.recovery as? Recovery.Return)?.takeIf { it.departed },
+                problem = Problem.SWITCH,
+            )
             is Operation.Return -> screen.copy(problem = Problem.SWITCH)
             Operation.ScreenOff -> screen.copy(recovery = null, problem = Problem.SCREEN_OFF)
             Operation.ScreenOn -> screen.copy(problem = Problem.SCREEN_ON)
