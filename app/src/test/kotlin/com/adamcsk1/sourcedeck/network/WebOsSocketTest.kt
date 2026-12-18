@@ -25,13 +25,13 @@ class WebOsSocketTest {
     private val messages = LinkedBlockingQueue<JSONObject>()
     private val closes = LinkedBlockingQueue<Int>()
 
-    private fun tv(onRequest: (WebSocket) -> Unit = {
+    private fun tv(compression: Boolean = false, onRequest: (WebSocket) -> Unit = {
         it.send("""{"type":"response","id":"inputs","payload":{"devices":[]}}""")
     }): MockWebServer {
         val tls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
         return MockWebServer().apply {
             useHttps(tls.sslSocketFactory(), false)
-            enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            val upgrade = MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                     closes.add(code)
                     webSocket.close(1000, null)
@@ -45,7 +45,9 @@ class WebOsSocketTest {
                         "request" -> onRequest(webSocket)
                     }
                 }
-            }))
+            })
+            if (compression) upgrade.setHeader("Sec-WebSocket-Extensions", "permessage-deflate")
+            enqueue(upgrade)
             start()
         }
     }
@@ -72,6 +74,37 @@ class WebOsSocketTest {
                         assertTrue(client.replies.receiveCatching().exceptionOrNull() is ProtocolException)
                     }
                 }
+            }
+        }
+    }
+
+    @Test fun readLimitAppliesBeforeMessageDeliveryAndResetsBetweenReplies() = runBlocking {
+        var requests = 0
+        val valid = """{"type":"response","id":"inputs","payload":{"devices":[]}}""".padEnd(60_000)
+        tv { it.send(if (++requests <= 4) valid else "x".repeat(256 * 1024)) }.use { server ->
+            WebOsSocket("127.0.0.1", pin, null, server.port).use { client ->
+                withTimeout(5_000) {
+                    assertTrue(client.replies.receive() is Reply.Registered)
+                    repeat(4) {
+                        assertTrue(client.send(WebOs.inputs()))
+                        assertEquals(Reply.Sources(emptyList()), client.replies.receive())
+                    }
+                    assertTrue(client.send(WebOs.inputs()))
+                    val failure = client.replies.receiveCatching().exceptionOrNull()
+                    assertTrue(failure is ProtocolException)
+                    assertEquals("TV WebSocket read limit exceeded", failure?.message)
+                }
+            }
+        }
+    }
+
+    @Test fun compressionIsNeitherOfferedNorAcceptedBeforeRegistration() = runBlocking {
+        tv(compression = true).use { server ->
+            WebOsSocket("127.0.0.1", pin, "stored", server.port).use { client ->
+                val failure = withTimeout(5_000) { client.replies.receiveCatching().exceptionOrNull() }
+                assertTrue(failure is ProtocolException)
+                assertNull(server.takeRequest(1, TimeUnit.SECONDS)!!.getHeader("Sec-WebSocket-Extensions"))
+                assertTrue(messages.isEmpty())
             }
         }
     }

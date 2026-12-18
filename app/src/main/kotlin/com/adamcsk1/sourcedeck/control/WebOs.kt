@@ -22,7 +22,7 @@ object WebOs {
     const val REGISTER = "pair"
     const val INPUTS = "inputs"
     const val FOREGROUND = "foreground"
-    private const val MAX_MESSAGE_BYTES = 64 * 1024
+    internal const val MAX_MESSAGE_BYTES = 64 * 1024
     private const val MAX_DEVICES = 64
     private const val MAX_APP_ID = 256
     private const val MAX_KEY = 512

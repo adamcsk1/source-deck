@@ -18,11 +18,23 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
+private const val EXTENSIONS = "Sec-WebSocket-Extensions"
+
 private val transport = OkHttpClient.Builder()
     .proxy(Proxy.NO_PROXY)
     .followRedirects(false)
     .connectTimeout(6, TimeUnit.SECONDS)
     .pingInterval(20, TimeUnit.SECONDS)
+    .addInterceptor { chain ->
+        // Compression could expand a small wire payload past the read limit inside OkHttp.
+        val response = chain.proceed(chain.request().newBuilder().removeHeader(EXTENSIONS).build())
+        if (response.header(EXTENSIONS) != null) {
+            chain.call().cancel()
+            response.close()
+            throw ProtocolException("Unexpected TV WebSocket extension")
+        }
+        response
+    }
     .build()
 
 // webOS uses self-signed certificates. A probe cannot register or send commands.
@@ -51,6 +63,7 @@ class WebOsSocket internal constructor(
     port: Int = 3001,
 ) : WebSocketListener(), TvLink {
     private val trust = TvTrust(expectedPin)
+    private val tls: WebSocketTls
     override val replies = Channel<Reply>(16)
     private val socket: WebSocket
     @Volatile private var opened = false
@@ -58,9 +71,10 @@ class WebOsSocket internal constructor(
     init {
         require(isLocalAddress(address) || address == "127.0.0.1")
         require(key == null || expectedPin != null)
-        val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        tls = WebSocketTls(context.socketFactory)
         val client = transport.newBuilder()
-            .sslSocketFactory(tls.socketFactory, trust)
+            .sslSocketFactory(tls, trust)
             .hostnameVerifier { host, session ->
                 host == address && session.peerCertificates.firstOrNull()?.encoded
                     ?.toByteString()?.sha256()?.hex() == trust.fingerprint
@@ -71,6 +85,7 @@ class WebOsSocket internal constructor(
     }
 
     override fun onOpen(webSocket: WebSocket, response: Response) {
+        tls.resetReadBudget()
         opened = true
         if (expectedPin == null) {
             replies.trySend(Reply.Certificate(checkNotNull(trust.fingerprint)))
@@ -82,7 +97,7 @@ class WebOsSocket internal constructor(
 
     override fun onMessage(webSocket: WebSocket, text: String) {
         if (expectedPin == null) return
-        // OkHttp delivers complete messages; reject oversize data before building a JSON tree.
+        tls.resetReadBudget()
         try {
             val reply = WebOs.parse(text) ?: return
             if (!replies.trySend(reply).isSuccess) throw ProtocolException("TV response queue full")
