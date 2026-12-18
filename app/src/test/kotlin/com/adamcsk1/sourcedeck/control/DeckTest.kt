@@ -9,7 +9,10 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DeckTest {
@@ -363,6 +366,8 @@ class DeckTest {
         inject(Reply.Rejected(WebOs.INPUTS))
         inject(Reply.ScreenChanged("screen-2"))
         assertFalse(state.hasDialog)
+        assertEquals(Discovery.FAILED, state.discovery)
+        assertTrue(state.inputs.isEmpty())
         assertTrue(link.switches.isEmpty())
     }
 
@@ -377,6 +382,52 @@ class DeckTest {
         assertEquals("ssap://com.webos.service.tvpower/power/turnOnScreen", link.commands.first().getString("uri"))
         inject(Reply.ScreenChanged("screen-2"))
         assertFalse(state.hasDialog)
+        assertEquals(Discovery.LOADING, state.discovery)
+        advanceTimeBy(8_001)
+        assertEquals(Discovery.FAILED, state.discovery)
+        deck.select(game.id)
+        deck.turnScreenOff()
+        assertFalse(state.hasDialog)
+        inject(home, sources)
+        assertEquals(Discovery.CURRENT, state.discovery)
+        assertEquals(stick.id, state.active)
+    }
+
+    @Test fun failedRecoveryDiscoveryCannotMaskReturnErrorOrPreventRetry() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered)
+        deck.returnToFireTV()
+        inject(Reply.Rejected("switch-2"), Reply.Rejected(WebOs.INPUTS))
+        assertEquals(Problem.SWITCH, state.problem)
+        assertEquals(Discovery.FAILED, state.discovery)
+        deck.returnToFireTV()
+        inject(Reply.Switched("switch-3"))
+        assertFalse(state.hasDialog)
+        assertEquals(Discovery.FAILED, state.discovery)
+        assertEquals(listOf(stick.id, stick.id), link.switches)
+        deck.connect(address)
+        runCurrent()
+        inject(registered, sources, home)
+        assertEquals(Discovery.CURRENT, state.discovery)
+        assertEquals(stick.id, state.home)
+    }
+
+    @Test fun oldDiscoveryTimeoutCannotInvalidateAReconnectedList() = runTest {
+        ready()
+        deck.turnScreenOff()
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered, sources)
+        advanceTimeBy(9_000)
+        assertEquals(Discovery.CURRENT, state.discovery)
+        assertTrue(state.wakeDialog)
     }
 
     @Test fun restoredLegacyWakeWaitsForFreshOkAndClearsAfterSuccess() = runTest {
@@ -556,6 +607,36 @@ class DeckTest {
         assertEquals(4, links.size)
         assertEquals(Phase.OFFLINE, state.phase)
         assertEquals(Problem.UNREACHABLE, state.problem)
+    }
+
+    @Test fun establishedTlsReadFailureReauthenticatesBeforeReplayingWake() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        link.replies.close(SSLException("Read error: Connection reset by peer"))
+        runCurrent()
+        assertEquals(Problem.UNREACHABLE, state.problem)
+        assertFalse(state.repairingWake)
+        advanceTimeBy(1_001)
+        assertEquals(2, links.size)
+        assertTrue(link.commands.isEmpty())
+        assertEquals("pin", link.pin)
+        inject(registered)
+        assertTrue(link.commands.first().getString("uri").endsWith("turnOnScreen"))
+    }
+
+    @Test fun peerVerificationAndWrappedPinFailuresNeverRetry() = runTest {
+        ready()
+        link.replies.close(SSLPeerUnverifiedException("unverified"))
+        advanceTimeBy(60_000)
+        assertEquals(1, links.size)
+        assertEquals(Problem.CERTIFICATE, state.problem)
+        deck.connect(address)
+        runCurrent()
+        link.replies.close(SSLException("TLS failed", CertificateException("changed")))
+        advanceTimeBy(60_000)
+        assertEquals(2, links.size)
+        assertEquals(Problem.CERTIFICATE, state.problem)
     }
 
     @Test fun invalidProtocolDoesNotTriggerReconnectLoop() = runTest {

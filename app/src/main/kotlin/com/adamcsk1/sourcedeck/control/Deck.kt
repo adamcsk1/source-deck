@@ -6,14 +6,28 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
 import java.net.ProtocolException
-import javax.net.ssl.SSLException
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
+
+private const val INPUT_TIMEOUT = 8_000L
 
 enum class Phase { LOADING, SETUP, CONNECTING, VERIFYING, PAIRING, READY, OFFLINE, FORGETTING }
 
 enum class StorageFailure { LOAD, SAVE, DELETE }
 
+enum class Discovery { LOADING, CURRENT, FAILED }
+
 enum class Problem {
     ADDRESS, UNREACHABLE, CERTIFICATE, PAIRING, PROTOCOL, INPUTS, SWITCH, TIMEOUT, SCREEN_OFF, SCREEN_ON, SCREEN_TIMEOUT
+}
+
+private fun IOException.connectionProblem(): Problem {
+    val causes = generateSequence<Throwable>(this) { it.cause }
+    val certificateFailure = causes.any {
+        it is SSLHandshakeException || it is SSLPeerUnverifiedException || it is CertificateException
+    }
+    return if (certificateFailure) Problem.CERTIFICATE else Problem.UNREACHABLE
 }
 
 private sealed interface Operation {
@@ -31,6 +45,7 @@ data class DeckState(
     val profile: Profile = Profile(),
     val phase: Phase = Phase.LOADING,
     val inputs: List<Input> = emptyList(),
+    val discovery: Discovery = Discovery.LOADING,
     val active: String? = null,
     val recovery: Recovery? = null,
     val repairingWake: Boolean = false,
@@ -191,12 +206,10 @@ class Deck(
                             }
                         }
                     }
-                } catch (_: SSLException) {
-                    Problem.CERTIFICATE
                 } catch (_: ProtocolException) {
                     Problem.PROTOCOL
-                } catch (_: IOException) {
-                    Problem.UNREACHABLE
+                } catch (error: IOException) {
+                    error.connectionProblem()
                 } catch (_: java.security.GeneralSecurityException) {
                     Problem.CERTIFICATE
                 } finally {
@@ -240,35 +253,55 @@ class Deck(
         if (recovering) {
             // A paired TV can restore the panel or the verified port without listing any inputs.
             if (candidate != screen.profile) save(candidate)
-            screen = screen.copy(phase = Phase.READY, repairingWake = false)
+            screen = screen.copy(
+                phase = Phase.READY, repairingWake = false, discovery = Discovery.LOADING,
+                inputs = emptyList(), active = null,
+            )
             pending?.let { send(it.operation) }
         }
         if (!socket.send(WebOs.foreground()) || !socket.send(WebOs.inputs())) return Problem.UNREACHABLE
         if (!recovering && !loadInputs(socket, candidate, previous == null)) return Problem.INPUTS
         ready()
-        for (reply in socket.replies) {
-            when (reply) {
-                is Reply.Foreground -> acceptForeground(reply.appId)
-                is Reply.Sources -> acceptInputs(reply.inputs)
-                is Reply.Switched -> complete(reply.request)
-                is Reply.ScreenChanged -> complete(reply.request)
-                is Reply.Rejected -> {
-                    val attempt = pending
-                    if (attempt?.request == reply.request && attempt.retryingWake && (!reply.missingService || legacyPanel)) {
-                        return Problem.SCREEN_ON
+        return listen(socket)
+    }
+
+    private suspend fun listen(socket: TvLink): Problem = coroutineScope {
+        // Recovery commands must still receive replies while discovery is outstanding.
+        val refresh = if (screen.discovery == Discovery.LOADING) launch {
+            delay(INPUT_TIMEOUT)
+            screen = screen.copy(discovery = Discovery.FAILED)
+        } else null
+        try {
+            for (reply in socket.replies) {
+                when (reply) {
+                    is Reply.Foreground -> acceptForeground(reply.appId)
+                    is Reply.Sources -> {
+                        refresh?.cancel()
+                        acceptInputs(reply.inputs)
                     }
-                    reject(reply)
+                    is Reply.Switched -> complete(reply.request)
+                    is Reply.ScreenChanged -> complete(reply.request)
+                    is Reply.Rejected -> {
+                        if (reply.request == WebOs.INPUTS && screen.discovery == Discovery.LOADING) {
+                            refresh?.cancel()
+                            screen = screen.copy(discovery = Discovery.FAILED)
+                            continue
+                        }
+                        reject(reply)?.let { return@coroutineScope it }
+                    }
+                    else -> Unit
                 }
-                else -> Unit
             }
+            Problem.UNREACHABLE
+        } finally {
+            refresh?.cancel()
         }
-        return Problem.UNREACHABLE
     }
 
     private suspend fun loadInputs(socket: TvLink, candidate: Profile, firstPair: Boolean): Boolean {
         var inputs: List<Input>? = null
         var initial: Reply.Foreground? = null
-        withTimeoutOrNull(8_000) {
+        withTimeoutOrNull(INPUT_TIMEOUT) {
             for (reply in socket.replies) {
                 when (reply) {
                     is Reply.Sources -> inputs = reply.inputs
@@ -298,7 +331,7 @@ class Deck(
     }
 
     private fun acceptInputs(inputs: List<Input>) {
-        screen = screen.copy(phase = Phase.READY, inputs = inputs)
+        screen = screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, inputs = inputs)
         acceptForeground(foreground)
     }
 
@@ -414,16 +447,17 @@ class Deck(
         }
     }
 
-    private fun reject(reply: Reply.Rejected) {
-        val operation = pending?.takeIf { it.request == reply.request }?.operation ?: return
+    private fun reject(reply: Reply.Rejected): Problem? {
+        val attempt = pending?.takeIf { it.request == reply.request } ?: return null
         if (screen.wakeDialog && reply.missingService && !legacyPanel) {
             legacyPanel = true
             screen = screen.copy(recovery = Recovery.Wake(true))
-            send(operation)
-            return
+            send(attempt.operation)
+            return null
         }
+        if (attempt.retryingWake) return Problem.SCREEN_ON
         clearPending()
-        screen = when (operation) {
+        screen = when (attempt.operation) {
             is Operation.Switch -> screen.copy(
                 recovery = (screen.recovery as? Recovery.Return)?.takeIf { it.departed },
                 problem = Problem.SWITCH,
@@ -432,6 +466,7 @@ class Deck(
             Operation.ScreenOff -> screen.copy(recovery = null, problem = Problem.SCREEN_OFF)
             Operation.ScreenOn -> screen.copy(problem = Problem.SCREEN_ON)
         }
+        return null
     }
 
     private fun clearPending() {

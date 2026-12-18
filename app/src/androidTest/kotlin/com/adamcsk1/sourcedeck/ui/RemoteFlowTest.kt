@@ -27,6 +27,7 @@ class RemoteFlowTest {
     private lateinit var deck: Deck
     private lateinit var tv: SimulatedTv
     private var rejectWake = false
+    private var rejectDiscovery = false
     private var inputs = ports
     private val store = object : ProfileStore {
         var saved = Profile("10.0.0.1", Pairing("fixture", "paired"), "HDMI_2")
@@ -46,7 +47,7 @@ class RemoteFlowTest {
             val method = packet.getString("uri").substringAfterLast('/')
             val response = when (method) {
                 "getForegroundAppInfo" -> Reply.Foreground("stick")
-                "getExternalInputList" -> Reply.Sources(inputs)
+                "getExternalInputList" -> if (rejectDiscovery) Reply.Rejected(id) else Reply.Sources(inputs)
                 "switchInput" -> {
                     commands.add(packet.getJSONObject("payload").getString("inputId"))
                     Reply.Switched(id)
@@ -138,6 +139,24 @@ class RemoteFlowTest {
         }
         ui.onNodeWithText("Refresh sources").assertIsFocused()
         ui.onNodeWithText("No HDMI inputs").assertExists()
+    }
+
+    @Test fun recoveryWithRejectedDiscoveryOffersRefreshInsteadOfStaleCards() {
+        launch()
+        press(KEYCODE_DPAD_CENTER)
+        ui.runOnIdle {
+            rejectDiscovery = true
+            deck.connect(store.saved.address)
+        }
+        ui.onNodeWithText("Return to Fire TV").assertIsFocused()
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Can’t refresh sources").assertExists()
+        ui.onNodeWithText("Refresh sources").assertIsFocused()
+        ui.onNodeWithText("Console").assertDoesNotExist()
+        ui.runOnIdle { rejectDiscovery = false }
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Console").assertIsFocused()
+        assertEquals(listOf("HDMI_1", "HDMI_2"), commands)
     }
 
     @Test fun offlineForgetDefaultsToCancelAndPreservesSavedPairingOnBack() {

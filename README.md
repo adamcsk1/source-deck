@@ -33,6 +33,8 @@ SourceDeck lists external inputs reported by webOS, not installed apps. Use **Se
 
 One-press return depends on Fire OS keeping the app active and delivering remote input while another HDMI input is visible. When Android restores the task, SourceDeck restores the recovery button for the same paired TV and waits for a new OK press. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. Test this on your hardware after leaving another input active for a few minutes.
 
+After a disconnect, SourceDeck can return or wake the screen as soon as the TV accepts registration. If the TV does not send its current inputs, choose **Refresh sources** after recovery to reload the cards.
+
 SourceDeck encrypts the saved connection and cards with an Android Keystore key. **Pair again** renews permissions without changing the trusted certificate. If the certificate changes, use **Review certificate** and repeat the independent check. Pairing a different TV replaces the saved profile only after input discovery succeeds. **Forget TV** clears the local profile after confirmation. A failed deletion can be retried.
 
 SourceDeck waits for the pairing and return port to be saved before switching away or turning off the screen. If the save fails, choose **Retry save** or **Discard unsaved changes** to reload the last saved settings. Failed card edits do not block TV control. Check the saved address shown before confirming **Forget TV**.

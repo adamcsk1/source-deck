@@ -188,9 +188,15 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
 
 @Composable
 fun NoPorts(state: DeckState, deck: Deck) {
+    if (state.discovery == Discovery.LOADING) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Heading("Refreshing sources…") }
+        return
+    }
+    val failed = state.discovery == Discovery.FAILED
     SplitScreen(
-        "No HDMI inputs",
-        "The TV didn’t report an HDMI port for Fire TV. Check the TV connection and refresh its external inputs.",
+        if (failed) "Can’t refresh sources" else "No HDMI inputs",
+        if (failed) Problem.INPUTS.message()
+        else "The TV didn’t report an HDMI port for Fire TV. Check the TV connection and refresh its external inputs.",
     ) {
         Action("Refresh sources", Modifier.fillMaxWidth().initialFocus()) { deck.connect(state.profile.address) }
         Action("Change TV address", Modifier.fillMaxWidth(), onClick = deck::editConnection)
