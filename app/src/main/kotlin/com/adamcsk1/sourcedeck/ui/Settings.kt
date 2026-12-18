@@ -66,7 +66,7 @@ fun Settings(state: DeckState, deck: Deck, close: () -> Unit) {
                 close()
                 deck.connect(state.profile.address, pairAgain = true)
             }
-            Action("Forget TV", wide) { page = Page.FORGET }
+            if (state.canForget) Action("Forget TV", wide) { page = Page.FORGET }
         }
         Page.HOME -> HomePicker(state) { deck.chooseHome(it); back() }
         Page.INPUTS -> SplitScreen("Source names & icons", "Choose an input to customize its card on this Fire TV.") {
@@ -81,20 +81,21 @@ fun Settings(state: DeckState, deck: Deck, close: () -> Unit) {
             deck.customize(selected.id, it)
             back()
         }
-        Page.FORGET -> ForgetConfirmation(deck, cancel = ::back)
+        Page.FORGET -> ForgetConfirmation(state, deck, cancel = ::back)
     }
 }
 
 @Composable
-fun ForgetConfirmation(deck: Deck, failed: Boolean = false, cancel: () -> Unit) {
+fun ForgetConfirmation(state: DeckState, deck: Deck, failed: Boolean = false, cancel: () -> Unit) {
     BackHandler { cancel() }
     SplitScreen(
         "Forget this TV?",
         if (failed) "The saved profile could not be removed. Your pairing may still be on this Fire TV."
         else "This removes pairing, the return port and custom cards from this Fire TV.",
+        extra = { state.savedAddress?.let { Caption("Saved LG TV  ·  $it", Mint) } },
     ) {
         Action("Cancel", Modifier.fillMaxWidth().initialFocus(), onClick = cancel)
-        Action(if (failed) "Retry deletion" else "Forget TV", Modifier.fillMaxWidth(), onClick = deck::forget)
+        Action(if (failed) "Retry deletion" else "Forget TV", Modifier.fillMaxWidth()) { deck.forget(state.savedAddress) }
     }
 }
 

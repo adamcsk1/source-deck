@@ -106,16 +106,31 @@ fun AddressScreen(state: DeckState, connect: (String) -> Unit) {
 }
 
 @Composable
+fun SavingConnection(state: DeckState, deck: Deck) {
+    if (state.savingRecovery) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Heading("Saving TV settings…") }
+        return
+    }
+    SplitScreen(
+        "Can’t save TV settings",
+        "Save the pairing and return port before switching inputs or turning off the screen.",
+    ) {
+        Action("Retry save", Modifier.fillMaxWidth().initialFocus(), onClick = deck::retrySave)
+        Action("Discard unsaved changes", Modifier.fillMaxWidth(), onClick = deck::load)
+    }
+}
+
+@Composable
 fun ConnectionScreen(state: DeckState, deck: Deck) {
     if (state.phase == Phase.FORGETTING) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Heading("Forgetting TV…") }
         return
     }
     if (state.storageFailure == StorageFailure.DELETE) {
-        return ForgetConfirmation(deck, failed = true, cancel = deck::load)
+        return ForgetConfirmation(state, deck, failed = true, cancel = deck::load)
     }
     var confirming by remember { mutableStateOf(false) }
-    if (confirming) return ForgetConfirmation(deck) { confirming = false }
+    if (confirming) return ForgetConfirmation(state, deck) { confirming = false }
     if (state.storageFailure == StorageFailure.LOAD) {
         return SplitScreen("Can’t read TV settings", "Retry before replacing your saved pairing and cards.") {
             Action("Try again", Modifier.fillMaxWidth().initialFocus(), onClick = deck::load)
@@ -164,7 +179,7 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
         Action(if (offline) "Change TV address" else "Cancel", Modifier.fillMaxWidth().initialFocus(!offline)) {
             deck.editConnection()
         }
-        if (offline && state.profile.pairing != null) Action("Forget saved TV", Modifier.fillMaxWidth()) { confirming = true }
+        if (offline && state.canForget) Action("Forget saved TV", Modifier.fillMaxWidth()) { confirming = true }
     }
 }
 

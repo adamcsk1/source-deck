@@ -34,6 +34,8 @@ One-press return depends on Fire OS keeping the app active and delivering remote
 
 SourceDeck encrypts the saved connection and cards with an Android Keystore key. **Pair again** renews permissions without changing the trusted certificate. If the certificate changes, use **Review certificate** and repeat the independent check. Pairing a different TV replaces the saved profile only after input discovery succeeds. **Forget TV** clears the local profile after confirmation. A failed deletion can be retried.
 
+SourceDeck waits for the pairing and return port to be saved before switching away or turning off the screen. If the save fails, choose **Retry save** or **Discard unsaved changes** to reload the last saved settings. Failed card edits do not block TV control. Check the saved address shown before confirming **Forget TV**.
+
 ## Build and test
 
 Use JDK 25 and the Android SDK with platform `android-37.0`. Set `JAVA_HOME` and `ANDROID_HOME`, then run:

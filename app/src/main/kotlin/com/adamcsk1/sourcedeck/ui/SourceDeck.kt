@@ -53,6 +53,7 @@ fun SourceDeck(deck: Deck) {
         when {
             state.phase == Phase.SETUP -> AddressScreen(state) { deck.connect(it) }
             state.phase != Phase.READY && !state.hasDialog -> ConnectionScreen(state, deck)
+            !state.recoveryStored && !state.hasDialog -> SavingConnection(state, deck)
             state.home == null && !state.hasDialog -> {
                 if (state.inputs.any { it.hdmi }) HomePicker(state, deck::chooseHome)
                 else NoPorts(state, deck)

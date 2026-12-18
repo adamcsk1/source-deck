@@ -129,6 +129,7 @@ class RemoteFlowTest {
         ui.onNodeWithText("Try again").assertIsFocused()
         press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Forget this TV?").assertExists()
+        ui.onNodeWithText("Saved LG TV  ·  10.0.0.1").assertExists()
         ui.onNodeWithText("Cancel").assertIsFocused()
         press(KEYCODE_BACK)
         ui.onNodeWithText("Try again").assertIsFocused()

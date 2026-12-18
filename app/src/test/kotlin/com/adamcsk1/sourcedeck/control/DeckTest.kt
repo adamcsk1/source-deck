@@ -643,13 +643,98 @@ class DeckTest {
         assertEquals(Phase.READY, state.phase)
     }
 
-    @Test fun failedSaveSurvivesInputUpdatesAndCommandSuccessUntilRetried() = runTest {
-        start()
+    @Test fun failedReplacementCannotHideScreenOrDeletePreviouslySavedTv() = runTest {
+        ready()
+        val original = store.saved
+        val other = "10.0.0.2"
+        enroll(other)
+        inject(registered, Reply.Rejected(WebOs.INPUTS))
+        assertFalse(state.canForget)
+        deck.forget()
+        assertEquals(Phase.OFFLINE, state.phase)
         store.broken = true
-        enroll()
+        enroll(other)
         inject(registered, home, sources)
         assertEquals(StorageFailure.SAVE, state.storageFailure)
+        assertFalse(state.recoveryStored)
+        assertFalse(state.canForget)
+        deck.select(game.id)
         deck.turnScreenOff()
+        deck.forget()
+        assertEquals(2, link.commands.size)
+        assertFalse(state.hasDialog)
+        store.broken = false
+        deck.load()
+        runCurrent()
+        assertEquals(original, store.saved)
+        assertEquals(address, state.address)
+        inject(registered, home, sources)
+        assertTrue(state.canForget)
+        deck.forget(other)
+        assertEquals(Phase.READY, state.phase)
+    }
+
+    @Test fun pendingAndFailedReturnPortWritesBlockOnlyOutboundActions() = runTest {
+        ready()
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        deck.chooseHome(game.id)
+        runCurrent()
+        assertTrue(state.savingRecovery)
+        deck.turnScreenOff()
+        deck.select(av.id)
+        assertFalse(state.hasDialog)
+        assertEquals(2, link.commands.size)
+        store.broken = true
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(state.recoveryStored)
+        deck.select(av.id)
+        assertTrue(link.switches.isEmpty())
+        store.broken = false
+        deck.retrySave()
+        runCurrent()
+        assertTrue(state.recoveryStored)
+        deck.select(av.id)
+        assertEquals(listOf(av.id), link.switches)
+        assertNotNull(recovery.value?.restore(store.saved))
+    }
+
+    @Test fun revertingPortStillWaitsForEarlierInFlightWrite() = runTest {
+        ready()
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        deck.chooseHome(game.id)
+        runCurrent()
+        deck.chooseHome(stick.id)
+        deck.turnScreenOff()
+        assertFalse(state.hasDialog)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(stick.id, store.saved.home)
+        assertTrue(state.recoveryStored)
+    }
+
+    @Test fun failedRenewalSaveCannotBlockAnExistingWake() = runTest {
+        ready()
+        deck.turnScreenOff()
+        link.close()
+        advanceTimeBy(1_001)
+        store.broken = true
+        inject(Reply.Registered("renewed"))
+        assertFalse(state.recoveryStored)
+        deck.turnScreenOn()
+        assertTrue(link.commands.last().getString("uri").endsWith("turnOnScreen"))
+    }
+
+    @Test fun failedCardSaveSurvivesInputUpdatesAndCommandSuccessUntilRetried() = runTest {
+        ready()
+        store.broken = true
+        deck.customize(game.id, Customization("Console"))
+        runCurrent()
+        assertEquals(StorageFailure.SAVE, state.storageFailure)
+        deck.turnScreenOff()
+        assertTrue(state.wakeDialog)
         inject(Reply.ScreenChanged("screen-1"), sources)
         assertEquals(StorageFailure.SAVE, state.storageFailure)
         deck.turnScreenOn()

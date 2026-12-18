@@ -11,7 +11,11 @@ data class Profile(
     val home: String? = null,
     val showDisconnected: Boolean = true,
     val custom: Map<String, Customization> = emptyMap(),
-)
+) {
+    internal fun sameRecovery(other: Profile) =
+        address == other.address && home == other.home &&
+            pairing?.fingerprint == other.pairing?.fingerprint && pairing?.key == other.pairing?.key
+}
 
 interface ProfileStore {
     suspend fun load(): Profile

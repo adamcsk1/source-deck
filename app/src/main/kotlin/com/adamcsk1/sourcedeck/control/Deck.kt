@@ -35,12 +35,17 @@ data class DeckState(
     val recovery: Recovery? = null,
     val problem: Problem? = null,
     val storageFailure: StorageFailure? = null,
+    internal val stored: Profile = Profile(),
+    val savingRecovery: Boolean = false,
     val address: String = profile.address,
     val certificate: String? = null,
 ) {
     val away get() = (recovery as? Recovery.Return)?.away
     val wakeDialog get() = recovery is Recovery.Wake
     val hasDialog get() = recovery != null
+    val recoveryStored get() = !savingRecovery && profile.sameRecovery(stored)
+    val savedAddress get() = stored.address.ifEmpty { null }
+    val canForget get() = recoveryStored && address == savedAddress
     val home = profile.home?.takeIf { id -> inputs.any { it.id == id && it.hdmi } }
     val visible = inputs.filter {
         profile.showDisconnected || it.connected != false || it.id == home || it.id == active
@@ -91,8 +96,14 @@ class Deck(
                 if (deleting) {
                     screen = if (failure == null) DeckState(phase = Phase.SETUP)
                     else screen.copy(phase = Phase.OFFLINE, storageFailure = failure)
-                } else if (screen.profile == profile && screen.phase != Phase.FORGETTING) {
-                    screen = screen.copy(storageFailure = failure)
+                } else if (screen.phase != Phase.FORGETTING) {
+                    // An older write can reach disk while a newer edit is queued.
+                    val current = screen.profile == profile
+                    screen = screen.copy(
+                        stored = if (failure == null) profile else screen.stored,
+                        savingRecovery = screen.savingRecovery && !current,
+                        storageFailure = if (current) failure else screen.storageFailure,
+                    )
                 }
             }
         }
@@ -100,7 +111,11 @@ class Deck(
     }
 
     fun load() {
-        if (screen.phase != Phase.LOADING && screen.storageFailure !in listOf(StorageFailure.LOAD, StorageFailure.DELETE)) return
+        if (screen.hasDialog || screen.savingRecovery) return
+        if (screen.phase != Phase.LOADING && screen.storageFailure == null) return
+        connection?.cancel()
+        clearPending()
+        link = null
         screen = DeckState()
         scope.launch {
             val saved = try {
@@ -113,7 +128,7 @@ class Deck(
             val recovery = savedRecovery.value?.restore(saved)
             if (recovery == null) savedRecovery.value = null
             legacyPanel = (recovery as? Recovery.Wake)?.legacy == true
-            screen = DeckState(saved, Phase.SETUP, recovery = recovery)
+            screen = DeckState(saved, Phase.SETUP, recovery = recovery, stored = saved)
             if (saved.address.isNotEmpty()) connect(saved.address)
         }
     }
@@ -300,7 +315,10 @@ class Deck(
 
     private fun save(profile: Profile) {
         if (screen.phase == Phase.FORGETTING || profile.address.isEmpty()) return
-        screen = screen.copy(profile = profile)
+        screen = screen.copy(
+            profile = profile,
+            savingRecovery = screen.savingRecovery || !profile.sameRecovery(screen.stored),
+        )
         saves.trySend(profile)
     }
 
@@ -312,7 +330,10 @@ class Deck(
         val home = screen.home ?: return
         if (screen.phase != Phase.READY || screen.hasDialog || pending != null) return
         if (id == screen.active || screen.inputs.none { it.id == id }) return
-        if (id != home) screen = screen.copy(recovery = Recovery.Return(id, home))
+        if (id != home) {
+            if (!screen.recoveryStored) return
+            screen = screen.copy(recovery = Recovery.Return(id, home))
+        }
         send(Operation.Switch(id))
     }
 
@@ -322,7 +343,7 @@ class Deck(
     }
 
     fun turnScreenOff() {
-        if (screen.phase != Phase.READY || screen.hasDialog || pending != null) return
+        if (screen.phase != Phase.READY || screen.home == null || !screen.recoveryStored || screen.hasDialog || pending != null) return
         screen = screen.copy(recovery = Recovery.Wake(legacyPanel))
         send(Operation.ScreenOff)
     }
@@ -415,11 +436,14 @@ class Deck(
         clearPending()
         link = null
         legacyPanel = false
-        screen = DeckState(screen.profile, Phase.SETUP, storageFailure = screen.storageFailure, address = screen.address)
+        screen = screen.copy(
+            phase = Phase.SETUP, inputs = emptyList(), active = null, recovery = null, problem = null, certificate = null,
+        )
     }
 
-    fun forget() {
-        if (screen.phase == Phase.FORGETTING) return
+    fun forget(expectedAddress: String? = screen.savedAddress) {
+        if (screen.phase == Phase.FORGETTING || screen.hasDialog || expectedAddress != screen.savedAddress) return
+        if (!screen.canForget && screen.storageFailure !in listOf(StorageFailure.LOAD, StorageFailure.DELETE)) return
         savedRecovery.value = null
         editConnection()
         // Keep the previous profile until the serialized writer confirms deletion.
