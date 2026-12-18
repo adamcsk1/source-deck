@@ -13,16 +13,33 @@ enum class Problem {
     ADDRESS, STORAGE, UNREACHABLE, CERTIFICATE, PAIRING, INPUTS, SWITCH, TIMEOUT, SCREEN_OFF, SCREEN_ON, SCREEN_TIMEOUT
 }
 
+sealed interface Recovery {
+    data class Return(val away: String, val home: String, val departed: Boolean = false) : Recovery
+    data class Wake(val legacy: Boolean) : Recovery
+}
+
+private sealed interface Operation {
+    data class Switch(val target: String) : Operation
+    data class Return(val home: String) : Operation
+    data object ScreenOff : Operation
+    data object ScreenOn : Operation
+}
+
+private data class Pending(val operation: Operation, val request: String? = null) {
+    val restoring get() = operation is Operation.Return || operation == Operation.ScreenOn
+}
+
 data class DeckState(
     val profile: Profile = Profile(),
     val phase: Phase = Phase.LOADING,
     val inputs: List<Input> = emptyList(),
     val active: String? = null,
-    val away: String? = null,
-    val wakeDialog: Boolean = false,
+    val recovery: Recovery? = null,
     val problem: Problem? = null,
 ) {
-    val hasDialog get() = away != null || wakeDialog
+    val away get() = (recovery as? Recovery.Return)?.away
+    val wakeDialog get() = recovery is Recovery.Wake
+    val hasDialog get() = recovery != null
     val home = profile.home?.takeIf { id -> inputs.any { it.id == id && it.hdmi } }
     val visible = inputs.filter {
         profile.showDisconnected || it.connected != false || it.id == home || it.id == active
@@ -48,11 +65,9 @@ class Deck(
     private var connection: Job? = null
     private var link: TvLink? = null
     private var foreground: String? = null
-    private var observedAway = false
-    private var restoring = false
     private var legacyPanel = false
     private var nextRequest = 0L
-    private var pending: String? = null
+    private var pending: Pending? = null
     private var deadline: Job? = null
 
     init {
@@ -85,7 +100,7 @@ class Deck(
             return
         }
         connection?.cancel()
-        clearPending()
+        disconnect()
         val sameTV = address == screen.profile.address
         val profile = when {
             !sameTV -> Profile(address)
@@ -93,7 +108,7 @@ class Deck(
             else -> screen.profile
         }
         if (!sameTV || pairAgain) {
-            restoring = false
+            clearPending()
             legacyPanel = false
             screen = DeckState(profile, Phase.CONNECTING)
         }
@@ -102,11 +117,15 @@ class Deck(
             while (isActive) {
                 screen = screen.copy(phase = Phase.CONNECTING, problem = null)
                 foreground = null
-                observedAway = screen.away != null
+                var stable: Job? = null
                 val issue = try {
                     open(address, screen.profile.pairing).use { socket ->
-                        link = socket
-                        runSession(socket) { retries = 0 }
+                        runSession(socket) {
+                            stable = launch {
+                                delay(30_000)
+                                retries = 0
+                            }
+                        }
                     }
                 } catch (_: SSLException) {
                     Problem.CERTIFICATE
@@ -114,13 +133,22 @@ class Deck(
                     Problem.UNREACHABLE
                 } catch (_: java.security.GeneralSecurityException) {
                     Problem.CERTIFICATE
+                } finally {
+                    stable?.cancel()
                 }
-                clearPending()
+                disconnect()
                 screen = screen.copy(phase = Phase.OFFLINE, problem = issue)
                 if (issue != Problem.UNREACHABLE || screen.profile.pairing == null || retries >= 3) break
                 delay(1_000L shl retries++)
             }
         }
+    }
+
+    private fun disconnect() {
+        link = null
+        deadline?.cancel()
+        // Only replay an explicit OK to restore, never a switch away or a screen-off request.
+        pending = pending?.takeIf { it.restoring }?.copy(request = null)
     }
 
     private suspend fun runSession(socket: TvLink, ready: () -> Unit): Problem {
@@ -129,61 +157,68 @@ class Deck(
                 when (reply) {
                     is Reply.Registered -> return@withTimeoutOrNull reply
                     Reply.Prompt -> screen = screen.copy(phase = Phase.PAIRING)
-                    is Reply.Rejected -> break
+                    is Reply.Rejected -> return@withTimeoutOrNull null
                     else -> continue
                 }
             }
-            null
+            throw IOException("TV disconnected during registration")
         } ?: return Problem.PAIRING
         val key = registered.key ?: screen.profile.pairing?.key ?: return Problem.PAIRING
         val pin = socket.fingerprint ?: return Problem.CERTIFICATE
+        val firstPair = screen.profile.pairing == null && screen.profile.home == null
         if (key != screen.profile.pairing?.key) save(screen.profile.copy(pairing = Pairing(pin, key)))
+        link = socket
+        val recovering = screen.hasDialog
+        if (recovering) {
+            // A paired TV can restore the panel or the verified port without listing any inputs.
+            screen = screen.copy(phase = Phase.READY)
+            pending?.let { send(it.operation) }
+        }
         if (!socket.send(WebOs.foreground()) || !socket.send(WebOs.inputs())) return Problem.UNREACHABLE
-        val loaded = withTimeoutOrNull(8_000) {
-            for (reply in socket.replies) {
-                when (reply) {
-                    is Reply.Sources -> {
-                        acceptInputs(reply.inputs)
-                        return@withTimeoutOrNull true
-                    }
-                    is Reply.Foreground -> acceptForeground(reply.appId)
-                    is Reply.Rejected -> if (reply.request == WebOs.INPUTS) return@withTimeoutOrNull false
-                    else -> Unit
-                }
-            }
-            false
-        }
-        if (loaded != true) return Problem.INPUTS
+        if (!recovering && !loadInputs(socket, firstPair)) return Problem.INPUTS
         ready()
-        if (restoring) {
-            if (screen.wakeDialog) turnScreenOn() else returnToFireTV()
-        }
         for (reply in socket.replies) {
             when (reply) {
                 is Reply.Foreground -> acceptForeground(reply.appId)
                 is Reply.Sources -> acceptInputs(reply.inputs)
-                is Reply.Switched -> if (reply.request == pending) finishSwitch()
-                is Reply.ScreenChanged -> if (reply.request == pending) {
-                    clearPending()
-                    screen = screen.copy(wakeDialog = !restoring, problem = null)
-                    restoring = false
-                }
-                is Reply.Rejected -> when (reply.request) {
-                    pending -> if (screen.wakeDialog && reply.missingService && !legacyPanel) {
-                        // Some TVs only wake through the same legacy service that blanked the panel.
-                        legacyPanel = true
-                        sendPanel()
-                    } else failCommand()
-                    WebOs.INPUTS -> screen = screen.copy(problem = Problem.INPUTS)
-                }
+                is Reply.Switched -> complete(reply.request)
+                is Reply.ScreenChanged -> complete(reply.request)
+                is Reply.Rejected -> reject(reply)
                 else -> Unit
             }
         }
         return Problem.UNREACHABLE
     }
 
+    private suspend fun loadInputs(socket: TvLink, firstPair: Boolean): Boolean {
+        var inputs: List<Input>? = null
+        var initial: Reply.Foreground? = null
+        withTimeoutOrNull(8_000) {
+            for (reply in socket.replies) {
+                when (reply) {
+                    is Reply.Sources -> inputs = reply.inputs
+                    is Reply.Foreground -> {
+                        if (initial == null) initial = reply
+                        foreground = reply.appId
+                    }
+                    is Reply.Rejected -> when (reply.request) {
+                        WebOs.INPUTS -> return@withTimeoutOrNull
+                        WebOs.FOREGROUND -> initial = Reply.Foreground(null)
+                    }
+                    else -> Unit
+                }
+                if (inputs != null && (!firstPair || initial != null)) return@withTimeoutOrNull
+            }
+            throw IOException("TV disconnected during input discovery")
+        }
+        val ports = inputs ?: return false
+        acceptInputs(ports)
+        if (firstPair) ports.foreground(initial?.appId)?.takeIf { it.hdmi }?.let { chooseHome(it.id) }
+        return true
+    }
+
     private fun acceptInputs(inputs: List<Input>) {
-        screen = screen.copy(phase = Phase.READY, inputs = inputs, problem = null)
+        screen = screen.copy(phase = Phase.READY, inputs = inputs)
         acceptForeground(foreground)
     }
 
@@ -191,15 +226,10 @@ class Deck(
         foreground = appId
         val active = screen.inputs.foreground(appId)
         screen = screen.copy(active = active?.id)
-        if (screen.profile.home == null && active?.hdmi == true && screen.away == null) {
-            chooseHome(active.id)
-        }
-        if (screen.away == null || active == null) return
-        if (active.id != screen.home) {
-            observedAway = true
-        } else if (observedAway || restoring) {
-            cancelReturn()
-        }
+        val recovery = screen.recovery as? Recovery.Return ?: return
+        if (active == null) return
+        if (active.id != recovery.home) screen = screen.copy(recovery = recovery.copy(departed = true))
+        else if (recovery.departed) cancelReturn()
     }
 
     fun chooseHome(id: String) {
@@ -222,83 +252,89 @@ class Deck(
     }
 
     fun select(id: String) {
-        if (screen.phase != Phase.READY || screen.home == null || screen.hasDialog || pending != null) return
+        val home = screen.home ?: return
+        if (screen.phase != Phase.READY || screen.hasDialog || pending != null) return
         if (id == screen.active || screen.inputs.none { it.id == id }) return
-        observedAway = false
-        restoring = id == screen.home
-        screen = screen.copy(away = id.takeUnless { restoring }, problem = null)
-        sendSwitch(id)
+        if (id != home) screen = screen.copy(recovery = Recovery.Return(id, home))
+        send(Operation.Switch(id))
     }
 
     fun returnToFireTV() {
-        if (screen.away == null || (restoring && pending != null)) return
-        restoring = true
-        if (screen.phase == Phase.OFFLINE) connect(screen.profile.address)
-        if (screen.phase == Phase.READY) {
-            val home = screen.home
-            if (home == null) failCommand() else sendSwitch(home)
-        }
+        val recovery = screen.recovery as? Recovery.Return ?: return
+        restore(Operation.Return(recovery.home))
     }
 
     fun turnScreenOff() {
         if (screen.phase != Phase.READY || screen.hasDialog || pending != null) return
-        restoring = false
-        screen = screen.copy(wakeDialog = true, problem = null)
-        sendPanel()
+        screen = screen.copy(recovery = Recovery.Wake(legacyPanel))
+        send(Operation.ScreenOff)
     }
 
     fun turnScreenOn() {
-        if (!screen.wakeDialog || (restoring && pending != null)) return
-        restoring = true
-        when (screen.phase) {
-            Phase.OFFLINE -> connect(screen.profile.address)
-            Phase.READY -> sendPanel()
-            else -> Unit
+        if (screen.wakeDialog) restore(Operation.ScreenOn)
+    }
+
+    private fun restore(operation: Operation) {
+        if (pending?.restoring == true && screen.phase != Phase.OFFLINE) return
+        if (screen.phase == Phase.READY) send(operation)
+        else {
+            pending = Pending(operation)
+            if (screen.phase == Phase.OFFLINE) connect(screen.profile.address)
         }
     }
 
-    private fun sendPanel() {
-        val prefix = if (legacyPanel) "screen-legacy-" else "screen-"
-        val request = "$prefix${++nextRequest}"
-        sendCommand(request, WebOs.screen(request, on = restoring, legacy = legacyPanel))
-    }
-
-    private fun sendSwitch(id: String) {
-        val request = "switch-${++nextRequest}"
-        sendCommand(request, WebOs.switch(request, id))
-    }
-
-    private fun sendCommand(request: String, message: String) {
+    private fun send(operation: Operation) {
         clearPending()
-        pending = request
+        screen = screen.copy(problem = null)
+        val prefix = when (operation) {
+            is Operation.Switch, is Operation.Return -> "switch-"
+            else -> if (legacyPanel) "screen-legacy-" else "screen-"
+        }
+        val request = "$prefix${++nextRequest}"
+        val message = when (operation) {
+            is Operation.Switch -> WebOs.switch(request, operation.target)
+            is Operation.Return -> WebOs.switch(request, operation.home)
+            else -> WebOs.screen(request, on = operation == Operation.ScreenOn, legacy = legacyPanel)
+        }
+        pending = Pending(operation, request)
         if (link?.send(message) != true) {
-            failCommand()
+            reject(Reply.Rejected(request))
             return
         }
         deadline = scope.launch {
             delay(8_000)
             // The TV may have acted even without an acknowledgement. Keep the blind action available.
             pending = null
-            restoring = false
             screen = screen.copy(problem = if (screen.wakeDialog) Problem.SCREEN_TIMEOUT else Problem.TIMEOUT)
         }
     }
 
-    private fun finishSwitch() {
-        val target = if (restoring) screen.home else screen.away
+    private fun complete(request: String) {
+        val operation = pending?.takeIf { it.request == request }?.operation ?: return
         clearPending()
-        if (restoring) cancelReturn()
-        screen = screen.copy(active = target, problem = null)
+        screen = when (operation) {
+            is Operation.Switch -> screen.copy(active = operation.target)
+            is Operation.Return -> screen.copy(active = operation.home, recovery = null)
+            Operation.ScreenOff -> screen
+            Operation.ScreenOn -> screen.copy(recovery = null)
+        }
     }
 
-    private fun failCommand() {
-        clearPending()
-        screen = if (screen.wakeDialog) {
-            screen.copy(wakeDialog = restoring, problem = if (restoring) Problem.SCREEN_ON else Problem.SCREEN_OFF)
-        } else {
-            screen.copy(away = if (restoring) screen.away else null, problem = Problem.SWITCH)
+    private fun reject(reply: Reply.Rejected) {
+        val operation = pending?.takeIf { it.request == reply.request }?.operation ?: return
+        if (screen.wakeDialog && reply.missingService && !legacyPanel) {
+            legacyPanel = true
+            screen = screen.copy(recovery = Recovery.Wake(true))
+            send(operation)
+            return
         }
-        restoring = false
+        clearPending()
+        screen = when (operation) {
+            is Operation.Switch -> screen.copy(recovery = null, problem = Problem.SWITCH)
+            is Operation.Return -> screen.copy(problem = Problem.SWITCH)
+            Operation.ScreenOff -> screen.copy(recovery = null, problem = Problem.SCREEN_OFF)
+            Operation.ScreenOn -> screen.copy(problem = Problem.SCREEN_ON)
+        }
     }
 
     private fun clearPending() {
@@ -307,15 +343,15 @@ class Deck(
     }
 
     fun cancelReturn() {
+        if (screen.recovery !is Recovery.Return) return
         clearPending()
-        restoring = false
-        screen = screen.copy(away = null, wakeDialog = false, problem = null)
+        screen = screen.copy(recovery = null, problem = null)
     }
 
     fun editConnection() {
         connection?.cancel()
         clearPending()
-        restoring = false
+        link = null
         legacyPanel = false
         screen = DeckState(screen.profile, Phase.SETUP)
     }

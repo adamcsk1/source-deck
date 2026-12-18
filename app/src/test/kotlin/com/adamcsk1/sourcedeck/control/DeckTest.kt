@@ -111,6 +111,30 @@ class DeckTest {
         assertNull(state.active)
     }
 
+    @Test fun onlyInitialForegroundCanIdentifyTheFireTv() = runTest {
+        start()
+        deck.connect(address)
+        runCurrent()
+        inject(registered, Reply.Foreground(null), away, sources)
+        assertNull(state.home)
+        inject(home)
+        assertNull(state.home)
+        assertNull(store.saved.home)
+        deck.chooseHome(stick.id)
+        assertEquals(stick.id, state.home)
+    }
+
+    @Test fun lateForegroundCannotOverrideManualSetupAfterDiscoveryTimeout() = runTest {
+        start()
+        deck.connect(address)
+        runCurrent()
+        inject(registered, sources)
+        advanceTimeBy(8_001)
+        assertEquals(Phase.READY, state.phase)
+        inject(away)
+        assertNull(state.home)
+    }
+
     @Test fun blindReturnUsesStoredPortAndIgnoresDuplicateOrStaleReplies() = runTest {
         ready()
         deck.select(stick.id)
@@ -139,6 +163,33 @@ class DeckTest {
         assertEquals(listOf(game.id, stick.id), link.switches)
         assertNull(state.away)
         assertEquals(stick.id, state.active)
+    }
+
+    @Test fun staleHomeDuringRapidReturnCannotHideRejectedReturn() = runTest {
+        ready()
+        deck.select(game.id)
+        deck.returnToFireTV()
+        inject(home, away, Reply.Rejected("switch-2"))
+        assertEquals(game.id, state.away)
+        assertEquals(Problem.SWITCH, state.problem)
+        deck.returnToFireTV()
+        inject(Reply.Switched("switch-3"))
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun reconnectDoesNotInventDepartureAndReturnUsesVerifiedPort() = runTest {
+        ready()
+        deck.select(game.id)
+        link.replies.close()
+        advanceTimeBy(1_001)
+        inject(registered, home, Reply.Sources(listOf(game)), away)
+        assertEquals(game.id, state.away)
+        assertNull(state.home)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+        inject(Reply.Switched("switch-2"))
+        assertFalse(state.hasDialog)
     }
 
     @Test fun panelOffAndOnUseOnlyPanelCommandsAndKeepTheSelectedInput() = runTest {
@@ -210,16 +261,31 @@ class DeckTest {
         deck.turnScreenOff()
         advanceTimeBy(8_001)
         assertEquals(Problem.SCREEN_TIMEOUT, state.problem)
+        deck.cancelReturn()
         assertTrue(state.wakeDialog)
         link.replies.close(IOException())
         runCurrent()
         deck.turnScreenOn()
         runCurrent()
-        inject(registered, home, sources)
-        assertEquals("ssap://com.webos.service.tvpower/power/turnOnScreen", link.commands.last().getString("uri"))
+        inject(registered)
+        assertEquals("ssap://com.webos.service.tvpower/power/turnOnScreen", link.commands.first().getString("uri"))
+        inject(Reply.Rejected(WebOs.INPUTS))
         inject(Reply.ScreenChanged("screen-2"))
         assertFalse(state.hasDialog)
         assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun authenticatedWakeWorksWhileInputDiscoveryIsSilent() = runTest {
+        ready()
+        deck.turnScreenOff()
+        inject(Reply.ScreenChanged("screen-1"))
+        link.replies.close()
+        advanceTimeBy(1_001)
+        deck.turnScreenOn()
+        inject(registered)
+        assertEquals("ssap://com.webos.service.tvpower/power/turnOnScreen", link.commands.first().getString("uri"))
+        inject(Reply.ScreenChanged("screen-2"))
+        assertFalse(state.hasDialog)
     }
 
     @Test fun manualReturnRequiresEvidenceOfDeparture() = runTest {
@@ -309,6 +375,45 @@ class DeckTest {
         assertEquals(4, links.size)
         assertEquals(Phase.OFFLINE, state.phase)
         assertEquals(Problem.UNREACHABLE, state.problem)
+    }
+
+    @Test fun cleanDropsDuringRegistrationAndDiscoveryAreTransportFailures() = runTest {
+        ready()
+        link.replies.close()
+        advanceTimeBy(1_001)
+        link.replies.close()
+        advanceTimeBy(2_001)
+        assertEquals(3, links.size)
+        inject(registered)
+        link.replies.close()
+        advanceTimeBy(4_001)
+        assertEquals(4, links.size)
+        inject(registered, home, sources)
+        assertEquals(Phase.READY, state.phase)
+    }
+
+    @Test fun shortReadySessionsCannotResetBackoffButStableSessionsDo() = runTest {
+        ready()
+        repeat(3) { attempt ->
+            link.replies.close()
+            advanceTimeBy((1_000L shl attempt) + 1)
+            assertEquals(attempt + 2, links.size)
+            inject(registered, home, sources)
+        }
+        advanceTimeBy(30_001)
+        link.replies.close()
+        advanceTimeBy(1_001)
+        assertEquals(5, links.size)
+        inject(registered, home, sources)
+        repeat(2) {
+            link.replies.close()
+            advanceTimeBy(5_000)
+            inject(registered, home, sources)
+        }
+        link.replies.close()
+        advanceTimeBy(60_000)
+        assertEquals(7, links.size)
+        assertEquals(Phase.OFFLINE, state.phase)
     }
 
     @Test fun certificateChangeRequiresExplicitRepairAndNeverSendsPreviousKeyToNewIp() = runTest {

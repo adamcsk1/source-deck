@@ -82,7 +82,7 @@ private fun ReturnDialog(state: DeckState, onReturn: () -> Unit, cancel: () -> U
         else "Press OK on your Fire TV remote to switch back, even while another input is on screen."
     Dialog(
         onDismissRequest = cancel,
-        properties = DialogProperties(dismissOnBackPress = !wake || state.problem != null, dismissOnClickOutside = !wake),
+        properties = DialogProperties(dismissOnBackPress = !wake, dismissOnClickOutside = !wake),
     ) {
         Column(
             Modifier.width(420.dp).freshSelect().background(
