@@ -1,0 +1,73 @@
+package com.adamcsk1.sourcedeck.control
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class WebOsTest {
+    @Test fun firstPairPromptsAndReconnectSuppliesSavedKey() {
+        val first = JSONObject(WebOs.register(null))
+        assertEquals("register", first.getString("type"))
+        val payload = first.getJSONObject("payload")
+        assertFalse(payload.has("client-key"))
+        assertEquals("PROMPT", payload.getString("pairingType"))
+        assertFalse(payload.getBoolean("forcePairing"))
+        val permissions = payload.getJSONObject("manifest").getJSONArray("permissions").toString()
+        assertTrue(permissions.contains("CONTROL_INPUT_TV"))
+        assertTrue(permissions.contains("READ_INPUT_DEVICE_LIST"))
+        assertFalse(permissions.contains("READ_INSTALLED_APPS"))
+        val reconnect = JSONObject(WebOs.register("saved"))
+        assertEquals("saved", reconnect.getJSONObject("payload").getString("client-key"))
+    }
+
+    @Test fun onlyExternalDevicesRequestedAndSwitchUsesPortId() {
+        assertEquals("ssap://tv/getExternalInputList", JSONObject(WebOs.inputs()).getString("uri"))
+        assertEquals("subscribe", JSONObject(WebOs.foreground()).getString("type"))
+        val change = JSONObject(WebOs.switch("switch-8", "HDMI_3"))
+        assertEquals("ssap://tv/switchInput", change.getString("uri"))
+        assertEquals("switch-8", change.getString("id"))
+        assertEquals("HDMI_3", change.getJSONObject("payload").getString("inputId"))
+    }
+
+    @Test fun decodeExternalListPreservesNamesConnectivityAndOrder() {
+        val packet = """
+            {"id":"inputs","type":"response","payload":{"returnValue":true,"devices":[
+              {"id":"HDMI_1","appId":"lg.one","label":" PS5 ","extendedName":"Console","connected":true},
+              {"id":"HDMI_2","label":"HDMI 2","extendedName":"Xbox","connected":false},
+              {"id":"AV_1","label":null}, {"id":"HDMI_1","label":"Duplicate"},
+              {"id":"com.netflix.app"}, {"id":"netflix","type":"app"}, {"id":"store","isApp":true},
+              {"id":" "}, {"id":null}, null, 2, {"label":"Missing"}
+            ]}}
+        """
+        assertEquals(
+            Reply.Sources(listOf(
+                Input("HDMI_1", "PS5", "lg.one", true),
+                Input("HDMI_2", "Xbox", null, false),
+                Input("AV_1", "", null, null),
+            )),
+            WebOs.parse(packet),
+        )
+        assertEquals(Reply.Sources(emptyList()), response("inputs", """{"devices":[]}"""))
+        assertEquals(Reply.Rejected("inputs"), response("inputs", "{}"))
+    }
+
+    @Test fun handlesPairingActivityAndCorrelatedSwitchResults() {
+        assertEquals(Reply.Prompt, response("pair", """{"pairingType":"PROMPT"}"""))
+        assertEquals(Reply.Registered("abc"), WebOs.parse("""{"type":"registered","payload":{"client-key":"abc"}}"""))
+        assertEquals(Reply.Foreground("lg.app"), response("foreground", """{"appId":"lg.app"}"""))
+        assertEquals(Reply.Foreground(null), response("foreground", "{}"))
+        assertEquals(Reply.Switched("switch-4"), response("switch-4", """{"returnValue":true}"""))
+        assertEquals(Reply.Rejected("switch-2"), response("switch-2", """{"returnValue":false}"""))
+        assertEquals(Reply.Rejected("pair"), WebOs.parse("""{"type":"error","id":"pair"}"""))
+    }
+
+    @Test fun malformedOrUnrelatedPacketsNeverCountAsSuccess() {
+        assertNull(WebOs.parse("bad packet"))
+        assertNull(WebOs.parse("""{"id":"switch-1","type":"response"}"""))
+        assertNull(response("switch-1", "{}"))
+        assertNull(response("other", """{"returnValue":true}"""))
+    }
+
+    private fun response(id: String, payload: String) =
+        WebOs.parse("""{"id":"$id","type":"response","payload":$payload}""")
+}

@@ -1,0 +1,92 @@
+package com.adamcsk1.sourcedeck.control
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+sealed interface Reply {
+    data object Prompt : Reply
+    data class Registered(val key: String?) : Reply
+    data class Sources(val inputs: List<Input>) : Reply
+    data class Foreground(val appId: String?) : Reply
+    data class Switched(val request: String) : Reply
+    data class Rejected(val request: String) : Reply
+}
+
+object WebOs {
+    const val REGISTER = "pair"
+    const val INPUTS = "inputs"
+    const val FOREGROUND = "foreground"
+
+    fun register(key: String?): String {
+        val permissions = JSONArray(
+            listOf("READ_INPUT_DEVICE_LIST", "CONTROL_INPUT_TV", "READ_APP_STATUS", "READ_RUNNING_APPS"),
+        )
+        val manifest = JSONObject().put("manifestVersion", 1)
+            .put("appVersion", "1.0")
+            .put("permissions", permissions)
+        val payload = JSONObject().put("pairingType", "PROMPT")
+            .put("forcePairing", false)
+            .put("manifest", manifest)
+            .put("client-key", key)
+        return JSONObject().put("id", REGISTER).put("type", "register").put("payload", payload).toString()
+    }
+
+    fun inputs() = request(INPUTS, "tv/getExternalInputList")
+
+    fun foreground() = request(FOREGROUND, "com.webos.applicationManager/getForegroundAppInfo", true)
+
+    fun switch(request: String, inputId: String) =
+        request(request, "tv/switchInput", payload = JSONObject().put("inputId", inputId))
+
+    private fun request(
+        id: String,
+        path: String,
+        subscribe: Boolean = false,
+        payload: JSONObject = JSONObject(),
+    ): String = JSONObject()
+        .put("type", if (subscribe) "subscribe" else "request")
+        .put("id", id).put("uri", "ssap://$path").put("payload", payload).toString()
+
+    fun parse(text: String): Reply? {
+        val message = try {
+            JSONObject(text)
+        } catch (_: JSONException) {
+            return null
+        }
+        val id = message.optString("id")
+        val type = message.optString("type")
+        val payload = message.optJSONObject("payload")
+        if (type == "error" || payload?.optBoolean("returnValue", true) == false) {
+            return Reply.Rejected(id)
+        }
+        if (type == "registered") return Reply.Registered(payload?.text("client-key"))
+        if (type != "response" || payload == null) return null
+        return when (id) {
+            REGISTER -> Reply.Prompt
+            INPUTS -> payload.optJSONArray("devices")?.let { Reply.Sources(decodeInputs(it)) }
+                ?: Reply.Rejected(id)
+            FOREGROUND -> Reply.Foreground(payload.text("appId"))
+            else -> if (id.startsWith("switch-") && payload.optBoolean("returnValue")) {
+                Reply.Switched(id)
+            } else null
+        }
+    }
+
+    private val portId = Regex("""[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}""")
+
+    private fun decodeInputs(devices: JSONArray): List<Input> = buildList {
+        for (index in 0 until devices.length()) {
+            val item = devices.optJSONObject(index) ?: continue
+            val id = item.text("id")?.takeIf(portId::matches) ?: continue
+            if (item.optBoolean("isApp") || item.text("type").equals("app", true)) continue
+            val label = item.text("label").orEmpty()
+            val generic = label.isEmpty() || label.replace(" ", "").equals(id.replace("_", ""), true)
+            val name = if (generic) item.text("extendedName") ?: label else label
+            val connected = item.opt("connected") as? Boolean
+            add(Input(id, name.take(80), item.text("appId"), connected))
+        }
+    }.distinctBy { it.id }
+
+    private fun JSONObject.text(key: String) = (opt(key) as? String)?.trim()?.ifEmpty { null }
+}
