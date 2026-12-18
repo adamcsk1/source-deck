@@ -38,9 +38,8 @@ class DeckTest {
         }
     }
 
-    private class Link(val pairing: Pairing?) : TvLink {
+    private class Link(val pin: String?, val key: String?) : TvLink {
         override val replies = Channel<Reply>(Channel.UNLIMITED)
-        override val fingerprint = "pin"
         val commands = mutableListOf<JSONObject>()
         val switches get() = commands.filter { it.getString("uri") == "ssap://tv/switchInput" }
             .map { it.getJSONObject("payload").getString("inputId") }
@@ -57,7 +56,14 @@ class DeckTest {
     }
 
     private fun TestScope.start() {
-        deck = Deck(backgroundScope, store) { _, pairing -> Link(pairing).also(links::add) }
+        deck = Deck(backgroundScope, store) { _, pin, key ->
+            Link(pin, key).apply {
+                if (pin == null) {
+                    assertNull(key)
+                    replies.trySend(Reply.Certificate("pin"))
+                } else links.add(this)
+            }
+        }
         runCurrent()
     }
 
@@ -66,10 +72,17 @@ class DeckTest {
         runCurrent()
     }
 
+    private fun TestScope.enroll(ip: String = address) {
+        deck.connect(ip)
+        runCurrent()
+        assertEquals(Phase.VERIFYING, state.phase)
+        deck.trustCertificate("pin")
+        runCurrent()
+    }
+
     private fun TestScope.ready() {
         start()
-        deck.connect(address)
-        runCurrent()
+        enroll()
         inject(registered, home, sources)
     }
 
@@ -79,8 +92,7 @@ class DeckTest {
         deck.connect("bad")
         assertEquals(Problem.ADDRESS, state.problem)
         assertTrue(links.isEmpty())
-        deck.connect(address)
-        runCurrent()
+        enroll()
         inject(Reply.Prompt)
         assertEquals(Phase.PAIRING, state.phase)
         inject(registered, sources)
@@ -100,8 +112,7 @@ class DeckTest {
 
     @Test fun unavailableForegroundDoesNotBlockManualHdmiSelection() = runTest {
         start()
-        deck.connect(address)
-        runCurrent()
+        enroll()
         inject(registered, Reply.Rejected(WebOs.FOREGROUND), sources)
         deck.chooseHome(av.id)
         assertNull(state.home)
@@ -116,8 +127,7 @@ class DeckTest {
 
     @Test fun onlyInitialForegroundCanIdentifyTheFireTv() = runTest {
         start()
-        deck.connect(address)
-        runCurrent()
+        enroll()
         inject(registered, Reply.Foreground(null), away, sources)
         assertNull(state.home)
         inject(home)
@@ -129,8 +139,7 @@ class DeckTest {
 
     @Test fun lateForegroundCannotOverrideManualSetupAfterDiscoveryTimeout() = runTest {
         start()
-        deck.connect(address)
-        runCurrent()
+        enroll()
         inject(registered, sources)
         advanceTimeBy(8_001)
         assertEquals(Phase.READY, state.phase)
@@ -361,7 +370,7 @@ class DeckTest {
         deck.returnToFireTV()
         runCurrent()
         assertTrue(old.closed)
-        assertEquals("saved", link.pairing!!.key)
+        assertEquals("saved", link.key)
         inject(Reply.Registered(null), away, sources)
         assertEquals(listOf(stick.id), link.switches)
         inject(home)
@@ -422,38 +431,81 @@ class DeckTest {
     @Test fun certificateChangeRequiresExplicitRepairAndNeverSendsPreviousKeyToNewIp() = runTest {
         store.saved = Profile(address, Pairing("original", "old"), stick.id)
         start()
-        assertEquals("old", link.pairing!!.key)
+        assertEquals("old", link.key)
         link.replies.close(SSLHandshakeException("changed"))
         advanceTimeBy(20_000)
         assertEquals(1, links.size)
         assertEquals(Problem.CERTIFICATE, state.problem)
         deck.connect(address, pairAgain = true)
         runCurrent()
-        assertNull(link.pairing)
+        assertEquals("original", link.pin)
+        assertNull(link.key)
         inject(registered, sources)
         assertEquals(stick.id, state.home)
-        deck.connect("10.0.0.2")
-        runCurrent()
-        assertNull(link.pairing)
+        enroll("10.0.0.2")
+        assertNull(link.key)
         assertNull(state.home)
+    }
+
+    @Test fun replacingCertificateRequiresSeparateReviewAndMatchingFingerprint() = runTest {
+        store.saved = Profile(address, Pairing("old-pin", "old"), stick.id)
+        start()
+        link.replies.close(SSLHandshakeException("changed"))
+        runCurrent()
+        deck.reviewCertificate()
+        runCurrent()
+        assertEquals(Phase.VERIFYING, state.phase)
+        deck.trustCertificate("other")
+        runCurrent()
+        assertEquals(1, links.size)
+        deck.trustCertificate("pin")
+        runCurrent()
+        assertEquals("pin", link.pin)
+        assertNull(link.key)
+        assertEquals("old-pin", store.saved.pairing!!.fingerprint)
+        inject(registered, home, sources)
+        assertEquals("pin", store.saved.pairing!!.fingerprint)
+    }
+
+    @Test fun failedAddressChangesNeverReplaceTrustedPinOrCards() = runTest {
+        ready()
+        deck.customize(game.id, Customization("Console"))
+        runCurrent()
+        val saved = store.saved
+        val other = "10.0.0.2"
+        enroll(other)
+        inject(registered, Reply.Rejected(WebOs.INPUTS))
+        assertEquals(Problem.INPUTS, state.problem)
+        assertEquals(saved, store.saved)
+        enroll(other)
+        inject(registered, home, Reply.Sources(emptyList()))
+        assertEquals(Problem.INPUTS, state.problem)
+        assertEquals(saved, state.profile)
+        deck.editConnection()
+        deck.connect(address)
+        runCurrent()
+        assertEquals("pin", link.pin)
+        assertEquals("saved", link.key)
+        inject(registered, sources)
+        assertEquals("Console", state.title(game))
+        enroll(other)
+        inject(registered, home, sources)
+        assertEquals(other, store.saved.address)
+        assertTrue(store.saved.custom.isEmpty())
     }
 
     @Test fun failedPairingOrSourceListGivesActionableErrors() = runTest {
         start()
-        deck.connect(address)
-        runCurrent()
+        enroll()
         inject(Reply.Rejected(WebOs.REGISTER))
         assertEquals(Problem.PAIRING, state.problem)
-        deck.connect(address)
-        runCurrent()
+        enroll()
         inject(Reply.Registered(null))
         assertEquals(Problem.PAIRING, state.problem)
-        deck.connect(address)
-        runCurrent()
+        enroll()
         inject(registered, Reply.Rejected(WebOs.INPUTS))
         assertEquals(Problem.INPUTS, state.problem)
-        deck.connect(address)
-        runCurrent()
+        enroll()
         inject(registered)
         advanceTimeBy(8_001)
         assertEquals(Problem.INPUTS, state.problem)
@@ -500,8 +552,7 @@ class DeckTest {
     @Test fun failedSaveSurvivesInputUpdatesAndCommandSuccessUntilRetried() = runTest {
         start()
         store.broken = true
-        deck.connect(address)
-        runCurrent()
+        enroll()
         inject(registered, home, sources)
         assertEquals(StorageFailure.SAVE, state.storageFailure)
         deck.turnScreenOff()
@@ -544,13 +595,11 @@ class DeckTest {
 
     @Test fun cancelledPairingCannotReplaceTheNextConnection() = runTest {
         start()
-        deck.connect(address)
-        runCurrent()
+        enroll()
         inject(Reply.Prompt)
         val first = link
         deck.editConnection()
-        deck.connect("10.0.0.4")
-        runCurrent()
+        enroll("10.0.0.4")
         assertTrue(first.closed)
         assertTrue(first.replies.trySend(registered).isFailure)
         inject(home, Reply.Prompt)
@@ -573,7 +622,7 @@ class DeckTest {
     }
 
     @Test fun failedCertificateInitializationDoesNotRetryOrRegister() = runTest {
-        val controller = Deck(backgroundScope, store) { _, _ -> throw java.security.KeyStoreException() }
+        val controller = Deck(backgroundScope, store) { _, _, _ -> throw java.security.KeyStoreException() }
         runCurrent()
         controller.connect(address)
         runCurrent()

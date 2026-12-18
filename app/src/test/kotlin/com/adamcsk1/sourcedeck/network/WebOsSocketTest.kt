@@ -1,6 +1,5 @@
 package com.adamcsk1.sourcedeck.network
 
-import com.adamcsk1.sourcedeck.control.Pairing
 import com.adamcsk1.sourcedeck.control.Reply
 import com.adamcsk1.sourcedeck.control.WebOs
 import kotlinx.coroutines.runBlocking
@@ -48,13 +47,23 @@ class WebOsSocketTest {
         }
     }
 
+    @Test fun certificateProbeCannotSendRegistrationOrCommands() = runBlocking {
+        tv().use { server ->
+            WebOsSocket("127.0.0.1", null, null, server.port).use { client ->
+                assertEquals(Reply.Certificate(pin), withTimeout(5_000) { client.replies.receive() })
+                assertFalse(client.send(WebOs.inputs()))
+            }
+            assertEquals(1000, closes.poll(5, TimeUnit.SECONDS))
+            assertTrue(messages.isEmpty())
+        }
+    }
+
     @Test fun firstPairAndInputListOverRealTlsWebSocket() = runBlocking {
         tv().use { server ->
-            WebOsSocket("127.0.0.1", null, server.port).use { client ->
+            WebOsSocket("127.0.0.1", pin, null, server.port).use { client ->
                 withTimeout(5_000) {
                     assertEquals(Reply.Registered("new"), client.replies.receive())
                     assertFalse(messages.take().getJSONObject("payload").has("client-key"))
-                    assertEquals(pin, client.fingerprint)
                     assertTrue(client.send(WebOs.inputs()))
                     assertEquals(Reply.Sources(emptyList()), client.replies.receive())
                 }
@@ -64,7 +73,7 @@ class WebOsSocketTest {
 
     @Test fun reconnectOnlyDisclosesKeyToPairedCertificate() = runBlocking {
         tv().use { server ->
-            WebOsSocket("127.0.0.1", Pairing(pin, "stored"), server.port).use { client ->
+            WebOsSocket("127.0.0.1", pin, "stored", server.port).use { client ->
                 withTimeout(5_000) { client.replies.receive() }
                 assertEquals("stored", messages.take().getJSONObject("payload").getString("client-key"))
             }
@@ -73,7 +82,7 @@ class WebOsSocketTest {
 
     @Test fun closingPairedConnectionCompletesNormalWebSocketHandshake() = runBlocking {
         tv().use { server ->
-            WebOsSocket("127.0.0.1", Pairing(pin, "stored"), server.port).use { client ->
+            WebOsSocket("127.0.0.1", pin, "stored", server.port).use { client ->
                 withTimeout(5_000) { assertTrue(client.replies.receive() is Reply.Registered) }
             }
             assertEquals(1000, closes.poll(5, TimeUnit.SECONDS))
@@ -82,7 +91,7 @@ class WebOsSocketTest {
 
     @Test fun changedCertificateAbortsBeforeRegistration() = runBlocking {
         tv().use { server ->
-            WebOsSocket("127.0.0.1", Pairing("different", "stored"), server.port).use { client ->
+            WebOsSocket("127.0.0.1", "different", "stored", server.port).use { client ->
                 val failure = withTimeout(5_000) { client.replies.receiveCatching().exceptionOrNull() }
                 assertTrue(failure is SSLException)
                 assertNull(messages.poll(100, TimeUnit.MILLISECONDS))

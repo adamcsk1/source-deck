@@ -14,8 +14,8 @@ import com.adamcsk1.sourcedeck.network.WebOsSocket
 import com.adamcsk1.sourcedeck.ui.SourceDeck
 
 class DeckModel(application: Application) : AndroidViewModel(application) {
-    val deck = Deck(viewModelScope, LocalProfile(application)) { address, pairing ->
-        WebOsSocket(address, pairing)
+    val deck = Deck(viewModelScope, LocalProfile(application)) { address, pin, key ->
+        WebOsSocket(address, pin, key)
     }
 }
 

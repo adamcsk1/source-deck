@@ -42,7 +42,7 @@ private fun Modifier.freshSelect(): Modifier {
 fun SourceDeck(deck: Deck) {
     val state by deck.state.collectAsState()
     var settings by remember(state.phase) { mutableStateOf(false) }
-    val connecting = state.phase == Phase.CONNECTING || state.phase == Phase.PAIRING
+    val connecting = state.phase == Phase.CONNECTING || state.phase == Phase.PAIRING || state.phase == Phase.VERIFYING
     BackHandler(connecting && !state.hasDialog) { deck.editConnection() }
     BackHandler(state.phase == Phase.FORGETTING) {}
     Box(

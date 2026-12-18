@@ -5,6 +5,8 @@ import org.json.JSONException
 import org.json.JSONObject
 
 sealed interface Reply {
+    // Supplied by the TLS handshake only, never by a webOS message.
+    data class Certificate(val fingerprint: String) : Reply
     data object Prompt : Reply
     data class Registered(val key: String?) : Reply
     data class Sources(val inputs: List<Input>) : Reply

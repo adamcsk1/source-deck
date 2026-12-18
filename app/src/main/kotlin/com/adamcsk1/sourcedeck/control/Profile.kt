@@ -20,6 +20,5 @@ interface ProfileStore {
 
 interface TvLink : Closeable {
     val replies: ReceiveChannel<Reply>
-    val fingerprint: String?
     fun send(message: String): Boolean
 }

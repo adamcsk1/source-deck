@@ -50,7 +50,7 @@ fun SplitScreen(
 
 @Composable
 fun AddressScreen(state: DeckState, connect: (String) -> Unit) {
-    var ip by remember { mutableStateOf(state.profile.address) }
+    var ip by remember { mutableStateOf(state.address) }
     var error by remember(state.problem) { mutableStateOf(state.problem) }
     fun type(key: Char) {
         error = null
@@ -126,6 +126,22 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Brand() }
         return
     }
+    if (state.phase == Phase.VERIFYING) {
+        val pin = checkNotNull(state.certificate)
+        val replacing = state.profile.pairing != null
+        return SplitScreen(
+            if (replacing) "Replace saved TV?" else "Verify your TV",
+            "Compare this SHA-256 fingerprint with the TV certificate from a trusted device. See the setup guide. Cancel if they differ.",
+            extra = {
+                Caption("LG webOS  ·  ${state.address}", Mint)
+                Caption(pin.uppercase().chunked(8).joinToString(" "))
+                if (replacing) Caption("Pairing a different TV replaces your saved pairing and cards.", Warning)
+            },
+        ) {
+            Action("Cancel", Modifier.fillMaxWidth().initialFocus(), onClick = deck::editConnection)
+            Action("Fingerprint matches", Modifier.fillMaxWidth()) { deck.trustCertificate(pin) }
+        }
+    }
     val offline = state.phase == Phase.OFFLINE
     SplitScreen(
         title = when (state.phase) {
@@ -135,16 +151,20 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
         },
         description = state.problem?.message()
             ?: "Accept any connection request on your LG TV using the LG remote.",
-        extra = { Caption("LG webOS  ·  ${state.profile.address}", Mint) },
+        extra = { Caption("LG webOS  ·  ${state.address}", Mint) },
     ) {
         if (offline) {
-            Action("Try again", Modifier.fillMaxWidth().initialFocus()) { deck.connect(state.profile.address) }
-            Action("Pair again", Modifier.fillMaxWidth()) { deck.connect(state.profile.address, pairAgain = true) }
+            Action("Try again", Modifier.fillMaxWidth().initialFocus()) { deck.connect(state.address) }
+            if (state.problem == Problem.CERTIFICATE) {
+                Action("Review certificate", Modifier.fillMaxWidth(), onClick = deck::reviewCertificate)
+            } else if (state.profile.address == state.address && state.profile.pairing != null) {
+                Action("Pair again", Modifier.fillMaxWidth()) { deck.connect(state.address, pairAgain = true) }
+            }
         }
         Action(if (offline) "Change TV address" else "Cancel", Modifier.fillMaxWidth().initialFocus(!offline)) {
             deck.editConnection()
         }
-        if (offline) Action("Forget TV", Modifier.fillMaxWidth()) { confirming = true }
+        if (offline && state.profile.pairing != null) Action("Forget saved TV", Modifier.fillMaxWidth()) { confirming = true }
     }
 }
 

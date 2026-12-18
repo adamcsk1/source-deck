@@ -9,8 +9,17 @@ SourceDeck is a Fire TV remote interface for switching external inputs on an LG 
 Use an Android-based Fire TV running Fire OS 6 or later and an LG webOS TV with secure network control (WebSocket port 3001). Connect the Fire TV to an HDMI port and put both devices on the same local network.
 
 1. Open SourceDeck on the Fire TV. Enter the LG TV's private IPv4 address and select **Connect**.
-2. Approve the connection prompt on the LG TV with the LG remote. If the prompt doesn't appear, check that mobile TV control is enabled on the TV.
-3. Check **Settings > Fire TV input**. SourceDeck remembers the active HDMI port on first setup. If webOS doesn't report it, select the Fire TV port manually.
+2. Compare the SHA-256 fingerprint with the certificate obtained independently from the TV (see below). Select **Fingerprint matches** only if all digits match.
+3. Approve the connection prompt on the LG TV with the LG remote. If the prompt doesn't appear, check that mobile TV control is enabled on the TV.
+4. Check **Settings > Fire TV input**. SourceDeck remembers the initial HDMI port on first setup. If webOS doesn't report it, select the Fire TV port manually.
+
+On a trusted computer with OpenSSL, use a trusted connection to the TV, preferably a direct cable or isolated network. Verify the address in the TV's network settings. Replace `192.168.1.20` in this example with that address:
+
+```sh
+openssl s_client -connect 192.168.1.20:3001 -showcerts </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
+```
+
+Compare the digits, ignoring spaces and colons. A second check over the same untrusted network cannot rule out interception. SourceDeck sends no registration or commands during the certificate check. It reconnects with the approved fingerprint before pairing.
 
 SourceDeck lists external inputs reported by webOS, not installed apps. Use **Settings > Source names & icons** to override a card on the Fire TV without renaming the input on the LG TV. Use **Refresh sources** after changing cables or renaming an input on the TV.
 
@@ -23,7 +32,7 @@ SourceDeck lists external inputs reported by webOS, not installed apps. Use **Se
 
 One-press return depends on Fire OS keeping the app active and delivering remote input while another HDMI input is visible. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. Test this on your hardware after leaving another input active for a few minutes.
 
-The app pins the TV certificate at pairing and encrypts the saved connection and card preferences with an Android Keystore key. If the TV certificate changes, verify the TV address before selecting **Pair again**. **Forget TV** clears the local profile.
+SourceDeck encrypts the saved connection and cards with an Android Keystore key. **Pair again** renews permissions without changing the trusted certificate. If the certificate changes, use **Review certificate** and repeat the independent check. Pairing a different TV replaces the saved profile only after input discovery succeeds. **Forget TV** clears the local profile after confirmation. A failed deletion can be retried.
 
 ## Build and test
 

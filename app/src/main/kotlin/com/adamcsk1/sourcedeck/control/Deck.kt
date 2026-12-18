@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
 import javax.net.ssl.SSLException
 
-enum class Phase { LOADING, SETUP, CONNECTING, PAIRING, READY, OFFLINE, FORGETTING }
+enum class Phase { LOADING, SETUP, CONNECTING, VERIFYING, PAIRING, READY, OFFLINE, FORGETTING }
 
 enum class StorageFailure { LOAD, SAVE, DELETE }
 
@@ -39,6 +39,8 @@ data class DeckState(
     val recovery: Recovery? = null,
     val problem: Problem? = null,
     val storageFailure: StorageFailure? = null,
+    val address: String = profile.address,
+    val certificate: String? = null,
 ) {
     val away get() = (recovery as? Recovery.Return)?.away
     val wakeDialog get() = recovery is Recovery.Wake
@@ -56,7 +58,7 @@ data class DeckState(
 class Deck(
     private val scope: CoroutineScope,
     private val store: ProfileStore,
-    private val open: (String, Pairing?) -> TvLink,
+    private val open: (address: String, pin: String?, key: String?) -> TvLink,
 ) {
     private val mutable = MutableStateFlow(DeckState())
     val state = mutable.asStateFlow()
@@ -112,33 +114,52 @@ class Deck(
     }
 
     fun connect(address: String, pairAgain: Boolean = false) {
+        val saved = screen.profile.takeIf { it.address == address }?.pairing
+        startConnection(address, saved?.fingerprint, if (pairAgain) null else saved?.key)
+    }
+
+    fun reviewCertificate() {
+        if (screen.problem == Problem.CERTIFICATE && !screen.hasDialog) startConnection(screen.address, null, null)
+    }
+
+    fun trustCertificate(fingerprint: String) {
+        if (screen.phase == Phase.VERIFYING && screen.certificate == fingerprint) {
+            startConnection(screen.address, fingerprint, null)
+        }
+    }
+
+    private fun startConnection(address: String, pin: String?, key: String?) {
         if (screen.phase == Phase.FORGETTING || screen.phase == Phase.LOADING || screen.storageFailure == StorageFailure.LOAD) return
+        if (screen.hasDialog && key == null) return
         if (!isLocalAddress(address)) {
             screen = screen.copy(problem = Problem.ADDRESS)
             return
         }
         connection?.cancel()
         disconnect()
-        val sameTV = address == screen.profile.address
-        val profile = when {
-            !sameTV -> Profile(address)
-            pairAgain -> screen.profile.copy(pairing = null)
-            else -> screen.profile
-        }
-        if (!sameTV || pairAgain) {
+        if (key == null) {
             clearPending()
             legacyPanel = false
-            screen = DeckState(profile, Phase.CONNECTING, storageFailure = screen.storageFailure)
+            screen = screen.copy(inputs = emptyList(), active = null)
         }
+        screen = screen.copy(address = address, certificate = null, phase = Phase.CONNECTING, problem = null)
         connection = scope.launch {
             var retries = 0
+            var clientKey = key
             while (isActive) {
                 screen = screen.copy(phase = Phase.CONNECTING, problem = null)
                 foreground = null
                 var stable: Job? = null
                 val issue = try {
-                    open(address, screen.profile.pairing).use { socket ->
-                        runSession(socket) {
+                    open(address, pin, clientKey).use { socket ->
+                        if (pin == null) {
+                            val peer = withTimeoutOrNull(15_000) { socket.replies.receiveCatching().getOrNull() }
+                            if (peer !is Reply.Certificate) return@use Problem.UNREACHABLE
+                            screen = screen.copy(phase = Phase.VERIFYING, certificate = peer.fingerprint)
+                            return@launch
+                        }
+                        runSession(socket, pin, clientKey) {
+                            clientKey = screen.profile.pairing?.key
                             stable = launch {
                                 delay(30_000)
                                 retries = 0
@@ -156,7 +177,7 @@ class Deck(
                 }
                 disconnect()
                 screen = screen.copy(phase = Phase.OFFLINE, problem = issue)
-                if (issue != Problem.UNREACHABLE || screen.profile.pairing == null || retries >= 3) break
+                if (issue != Problem.UNREACHABLE || clientKey == null || retries >= 3) break
                 delay(1_000L shl retries++)
             }
         }
@@ -169,7 +190,7 @@ class Deck(
         pending = pending?.takeIf { it.restoring }?.copy(request = null)
     }
 
-    private suspend fun runSession(socket: TvLink, ready: () -> Unit): Problem {
+    private suspend fun runSession(socket: TvLink, pin: String, clientKey: String?, ready: () -> Unit): Problem {
         val registered = withTimeoutOrNull(60_000) {
             for (reply in socket.replies) {
                 when (reply) {
@@ -181,19 +202,20 @@ class Deck(
             }
             throw IOException("TV disconnected during registration")
         } ?: return Problem.PAIRING
-        val key = registered.key ?: screen.profile.pairing?.key ?: return Problem.PAIRING
-        val pin = socket.fingerprint ?: return Problem.CERTIFICATE
-        val firstPair = screen.profile.pairing == null && screen.profile.home == null
-        if (key != screen.profile.pairing?.key) save(screen.profile.copy(pairing = Pairing(pin, key)))
+        val key = registered.key ?: clientKey ?: return Problem.PAIRING
+        val previous = screen.profile.takeIf { it.address == screen.address && it.pairing?.fingerprint == pin }
+        val candidate = if (previous != null && previous.pairing?.key == key) previous
+            else (previous ?: Profile(screen.address)).copy(pairing = Pairing(pin, key))
         link = socket
         val recovering = screen.hasDialog
         if (recovering) {
             // A paired TV can restore the panel or the verified port without listing any inputs.
+            if (candidate != screen.profile) save(candidate)
             screen = screen.copy(phase = Phase.READY)
             pending?.let { send(it.operation) }
         }
         if (!socket.send(WebOs.foreground()) || !socket.send(WebOs.inputs())) return Problem.UNREACHABLE
-        if (!recovering && !loadInputs(socket, firstPair)) return Problem.INPUTS
+        if (!recovering && !loadInputs(socket, candidate, previous == null)) return Problem.INPUTS
         ready()
         for (reply in socket.replies) {
             when (reply) {
@@ -208,7 +230,7 @@ class Deck(
         return Problem.UNREACHABLE
     }
 
-    private suspend fun loadInputs(socket: TvLink, firstPair: Boolean): Boolean {
+    private suspend fun loadInputs(socket: TvLink, candidate: Profile, firstPair: Boolean): Boolean {
         var inputs: List<Input>? = null
         var initial: Reply.Foreground? = null
         withTimeoutOrNull(8_000) {
@@ -230,8 +252,13 @@ class Deck(
             throw IOException("TV disconnected during input discovery")
         }
         val ports = inputs ?: return false
+        // A failed enrollment must not displace a usable profile or its certificate pin.
+        if (firstPair && screen.profile.pairing != null && ports.none { it.hdmi }) return false
+        val profile = if (firstPair) {
+            candidate.copy(home = ports.foreground(initial?.appId)?.takeIf { it.hdmi }?.id)
+        } else candidate
+        if (profile != screen.profile) save(profile)
         acceptInputs(ports)
-        if (firstPair) ports.foreground(initial?.appId)?.takeIf { it.hdmi }?.let { chooseHome(it.id) }
         return true
     }
 
@@ -376,7 +403,7 @@ class Deck(
         clearPending()
         link = null
         legacyPanel = false
-        screen = DeckState(screen.profile, Phase.SETUP, storageFailure = screen.storageFailure)
+        screen = DeckState(screen.profile, Phase.SETUP, storageFailure = screen.storageFailure, address = screen.address)
     }
 
     fun forget() {

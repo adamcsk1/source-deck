@@ -23,7 +23,7 @@ private val transport = OkHttpClient.Builder()
     .pingInterval(20, TimeUnit.SECONDS)
     .build()
 
-// webOS uses self-signed certificates. Only the initial, keyless pairing can learn a new pin.
+// webOS uses self-signed certificates. A probe cannot register or send commands.
 private class TvTrust(private val expected: String?) : X509TrustManager {
     @Volatile var fingerprint: String? = null
         private set
@@ -44,17 +44,18 @@ private class TvTrust(private val expected: String?) : X509TrustManager {
 
 class WebOsSocket internal constructor(
     address: String,
-    private val pairing: Pairing?,
+    private val expectedPin: String?,
+    private val key: String?,
     port: Int = 3001,
 ) : WebSocketListener(), TvLink {
-    private val trust = TvTrust(pairing?.fingerprint)
-    override val fingerprint: String? get() = trust.fingerprint
+    private val trust = TvTrust(expectedPin)
     override val replies = Channel<Reply>(Channel.BUFFERED)
     private val socket: WebSocket
     @Volatile private var opened = false
 
     init {
         require(isLocalAddress(address) || address == "127.0.0.1")
+        require(key == null || expectedPin != null)
         val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         val client = transport.newBuilder()
             .sslSocketFactory(tls.socketFactory, trust)
@@ -69,10 +70,15 @@ class WebOsSocket internal constructor(
 
     override fun onOpen(webSocket: WebSocket, response: Response) {
         opened = true
-        if (!webSocket.send(WebOs.register(pairing?.key))) replies.close(IOException("Registration failed"))
+        if (expectedPin == null) {
+            replies.trySend(Reply.Certificate(checkNotNull(trust.fingerprint)))
+        } else if (!webSocket.send(WebOs.register(key))) {
+            replies.close(IOException("Registration failed"))
+        }
     }
 
     override fun onMessage(webSocket: WebSocket, text: String) {
+        if (expectedPin == null) return
         val reply = WebOs.parse(text) ?: return
         if (!replies.trySend(reply).isSuccess) replies.close(IOException("TV response queue full"))
     }
@@ -86,7 +92,7 @@ class WebOsSocket internal constructor(
         replies.close(t)
     }
 
-    override fun send(message: String) = socket.send(message)
+    override fun send(message: String) = expectedPin != null && socket.send(message)
 
     override fun close() {
         if (opened) socket.close(1000, null) else socket.cancel()
