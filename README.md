@@ -2,6 +2,45 @@
 
 SourceDeck is a Fire TV remote interface for switching external inputs on an LG webOS TV. It talks directly to the TV over your local network.
 
+![SourceDeck showing five external inputs on an Android TV emulator](docs/inputs.png)
+
+## Set up the TV
+
+Use an Android-based Fire TV running Fire OS 6 or later and an LG webOS TV with secure network control (WebSocket port 3001). Connect the Fire TV to an HDMI port and put both devices on the same local network.
+
+1. Open SourceDeck on the Fire TV. Enter the LG TV's private IPv4 address and select **Connect**.
+2. Approve the connection prompt on the LG TV with the LG remote. If the prompt doesn't appear, check that mobile TV control is enabled on the TV.
+3. Check **Settings > Fire TV input**. SourceDeck remembers the active HDMI port on first setup. If webOS doesn't report it, select the Fire TV port manually.
+
+SourceDeck lists external inputs reported by webOS, not installed apps. Use **Settings > Source names & icons** to override a card on the Fire TV without renaming the input on the LG TV. Use **Refresh sources** after changing cables or renaming an input on the TV.
+
+## Switch and return
+
+- Use the D-pad to focus a card and press **OK** to switch.
+- Release the button. When you want to return, press **OK** once more on the **Fire TV remote**. The return button has focus even when you can't see it.
+- **Back** or **Cancel** dismisses the return dialog without sending another switch request. Switching back with the LG remote also dismisses it when webOS reports the change.
+
+One-press return depends on Fire OS keeping the app active and delivering remote input while another HDMI input is visible. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. Test this on your hardware after leaving another input active for a few minutes.
+
+The app pins the TV certificate at pairing and encrypts the saved connection and card preferences with an Android Keystore key. If the TV certificate changes, verify the TV address before selecting **Pair again**. **Forget TV** clears the local profile.
+
+## Build and test
+
+Use JDK 25 and the Android SDK with platform `android-37.0`. Set `JAVA_HOME` and `ANDROID_HOME`, then run:
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:lintDebug :app:testDebugUnitTest :app:verifyUnitCoverage
+```
+
+On Linux or macOS, use `./gradlew` instead. The sideloadable APK is `app/build/outputs/apk/debug/app-debug.apk`.
+
+GitHub Actions runs lint and unit tests on pushes, pull requests and manual runs. JaCoCo requires at least 95% line coverage across the controller, webOS protocol, WebSocket transport and profile encryption. The Android UI and Keystore integration require device or emulator checks. The local reports are:
+
+- `app/build/reports/lint-results-debug.html`
+- `app/build/reports/tests/testDebugUnitTest/index.html`
+- `app/build/reports/jacoco/unitCoverage/html/index.html`
+
 ## Artwork
 
 The PlayStation, Nintendo Switch, Apple TV, Amazon Fire TV and Chromecast paths are from [Simple Icons 13.21.0](https://github.com/simple-icons/simple-icons/tree/13.21.0). The Xbox path is from [11.14.0](https://github.com/simple-icons/simple-icons/tree/11.14.0). Simple Icons distributes these paths under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The trademarks belong to their respective owners.
