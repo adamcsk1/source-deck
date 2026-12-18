@@ -23,6 +23,7 @@ object WebOs {
     const val INPUTS = "inputs"
     const val FOREGROUND = "foreground"
     internal const val MAX_MESSAGE_BYTES = 64 * 1024
+    private const val MAX_CONTAINERS = 192
     private const val MAX_DEVICES = 64
     private const val MAX_APP_ID = 256
     private const val MAX_KEY = 512
@@ -64,10 +65,10 @@ object WebOs {
         .put("id", id).put("uri", "ssap://$path").put("payload", payload).toString()
 
     fun parse(text: String): Reply? {
-        // Android's recursive JSON parser has no depth limit. Bound containers before parsing.
-        if (text.length > MAX_MESSAGE_BYTES || text.utf8Size() > MAX_MESSAGE_BYTES ||
-            text.count { it == '[' || it == '{' } > 192
-        ) throw ProtocolException("TV response exceeds protocol limits")
+        if (text.length > MAX_MESSAGE_BYTES || text.utf8Size() > MAX_MESSAGE_BYTES) {
+            throw ProtocolException("TV response exceeds protocol limits")
+        }
+        if (!checkContainers(text)) return null
         val message = try {
             JSONObject(text)
         } catch (_: JSONException) {
@@ -109,6 +110,34 @@ object WebOs {
                 else -> null
             }
         }
+    }
+
+    // Android's recursive JSONObject accepts comments and single quotes. Reject those extensions
+    // so the pre-parse limit and the parser agree about which brackets are string content.
+    private fun checkContainers(text: String): Boolean {
+        var containers = 0
+        var quoted = false
+        var escaped = false
+        var previous = ':'
+        for (c in text) {
+            if (quoted) {
+                if (escaped) escaped = false
+                else if (c == '\\') escaped = true
+                else if (c == '"') quoted = false
+                continue
+            }
+            when (c) {
+                ' ', '\t', '\r', '\n' -> continue
+                '/', '#', '\'' -> return false
+                '"' -> {
+                    if (previous !in "{[:,") return false
+                    quoted = true
+                }
+                '[', '{' -> if (++containers > MAX_CONTAINERS) throw ProtocolException("TV response exceeds protocol limits")
+            }
+            previous = c
+        }
+        return !quoted
     }
 
     private val portId = Regex("""[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}""")

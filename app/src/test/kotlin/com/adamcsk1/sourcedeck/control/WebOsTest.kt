@@ -116,6 +116,27 @@ class WebOsTest {
         assertThrows(ProtocolException::class.java) { WebOs.parse("[".repeat(1_000)) }
     }
 
+    @Test fun bracketsInAll64DeviceNamesDoNotCountAgainstTheContainerLimit() {
+        val label = """[A][B] "console" \ {input} / #1's \\"""
+        val devices = (1..64).joinToString(",") { JSONObject().put("id", "HDMI_$it").put("label", label).toString() }
+        val result = response("inputs", """{"devices":[$devices]}""") as Reply.Sources
+        assertEquals(64, result.inputs.size)
+        assertTrue(result.inputs.all { it.label == label })
+    }
+
+    @Test fun escapedQuotesCannotHideStructuralContainersOrBypassByteLimit() {
+        fun packet(count: Int): String {
+            val arrays = List(count) { "[]" }.joinToString(",")
+            return """{"id":"foreground","type":"response","payload":{"appId":"a\"[b]\\","extra":[$arrays]}}"""
+        }
+        assertEquals(Reply.Foreground("a\"[b]\\"), WebOs.parse(packet(189).padEnd(65_536)))
+        assertThrows(ProtocolException::class.java) { WebOs.parse(packet(190)) }
+        assertThrows(ProtocolException::class.java) { WebOs.parse(packet(1).padEnd(65_537)) }
+        assertNull(WebOs.parse("""{"type":"registered",/* comment */"payload":{"client-key":"x"}}"""))
+        assertNull(WebOs.parse("""{'type':'registered','payload':{'client-key':'x'}}"""))
+        assertNull(WebOs.parse("""{"id":"unterminated}"""))
+    }
+
     @Test fun oversizedFieldsCannotBecomeCredentialsOrForegroundMatches() {
         val large = "x".repeat(513)
         val registration = """{"type":"registered","payload":{"client-key":"$large"}}"""
