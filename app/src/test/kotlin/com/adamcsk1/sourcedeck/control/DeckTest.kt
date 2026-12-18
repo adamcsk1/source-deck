@@ -141,6 +141,87 @@ class DeckTest {
         assertEquals(stick.id, state.active)
     }
 
+    @Test fun panelOffAndOnUseOnlyPanelCommandsAndKeepTheSelectedInput() = runTest {
+        ready()
+        val initial = state
+        deck.turnScreenOn()
+        deck.turnScreenOff()
+        deck.turnScreenOff()
+        assertTrue(state.wakeDialog)
+        assertNull(state.away)
+        inject(Reply.ScreenChanged("screen-1"), home)
+        deck.select(game.id)
+        deck.returnToFireTV()
+        assertTrue(state.wakeDialog)
+        deck.turnScreenOn()
+        deck.turnScreenOn()
+        inject(Reply.ScreenChanged("screen-2"))
+        assertEquals(initial, state)
+        assertEquals(
+            listOf("turnOffScreen", "turnOnScreen"),
+            link.commands.drop(2).map { it.getString("uri").substringAfterLast('/') },
+        )
+    }
+
+    @Test fun rapidWakeIgnoresLateOffAcknowledgementAndRetriesOnFailure() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        inject(Reply.ScreenChanged("screen-1"), Reply.Rejected("screen-2"))
+        assertTrue(state.wakeDialog)
+        assertEquals(Problem.SCREEN_ON, state.problem)
+        deck.turnScreenOn()
+        inject(Reply.ScreenChanged("screen-3"))
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+    }
+
+    @Test fun unsupportedPanelServiceFallsBackOnceAndUsesSameServiceToWake() = runTest {
+        ready()
+        deck.turnScreenOff()
+        inject(Reply.Rejected("screen-1", missingService = true))
+        assertEquals("ssap://com.webos.service.tv.power/turnOffScreen", link.commands.last().getString("uri"))
+        inject(Reply.ScreenChanged("screen-legacy-2"))
+        deck.turnScreenOn()
+        assertEquals("ssap://com.webos.service.tv.power/turnOnScreen", link.commands.last().getString("uri"))
+        inject(Reply.ScreenChanged("screen-legacy-3"))
+        assertFalse(state.wakeDialog)
+        deck.turnScreenOff()
+        inject(Reply.Rejected("screen-legacy-4", missingService = true))
+        assertFalse(state.wakeDialog)
+        assertEquals(Problem.SCREEN_OFF, state.problem)
+    }
+
+    @Test fun panelDenialClosesDialogWithoutFallbackAndCannotInterruptSwitch() = runTest {
+        ready()
+        deck.turnScreenOff()
+        inject(Reply.Rejected("screen-1"))
+        assertEquals(Problem.SCREEN_OFF, state.problem)
+        assertFalse(state.hasDialog)
+        deck.select(game.id)
+        deck.turnScreenOff()
+        assertEquals(game.id, state.away)
+        assertFalse(state.wakeDialog)
+        assertEquals(4, link.commands.size)
+    }
+
+    @Test fun missingPanelAckAndDisconnectPreserveBlindWakeAcrossReconnect() = runTest {
+        ready()
+        deck.turnScreenOff()
+        advanceTimeBy(8_001)
+        assertEquals(Problem.SCREEN_TIMEOUT, state.problem)
+        assertTrue(state.wakeDialog)
+        link.replies.close(IOException())
+        runCurrent()
+        deck.turnScreenOn()
+        runCurrent()
+        inject(registered, home, sources)
+        assertEquals("ssap://com.webos.service.tvpower/power/turnOnScreen", link.commands.last().getString("uri"))
+        inject(Reply.ScreenChanged("screen-2"))
+        assertFalse(state.hasDialog)
+        assertTrue(link.switches.isEmpty())
+    }
+
     @Test fun manualReturnRequiresEvidenceOfDeparture() = runTest {
         ready()
         deck.select(game.id)
