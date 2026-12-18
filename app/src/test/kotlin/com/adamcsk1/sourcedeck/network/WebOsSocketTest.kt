@@ -23,12 +23,18 @@ class WebOsSocketTest {
     private val certificate = HeldCertificate.Builder().commonName("webOS TV").build()
     private val pin = certificate.certificate.encoded.toByteString().sha256().hex()
     private val messages = LinkedBlockingQueue<JSONObject>()
+    private val closes = LinkedBlockingQueue<Int>()
 
     private fun tv(): MockWebServer {
         val tls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
         return MockWebServer().apply {
             useHttps(tls.sslSocketFactory(), false)
             enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    closes.add(code)
+                    webSocket.close(1000, null)
+                }
+
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     val packet = JSONObject(text)
                     messages.add(packet)
@@ -62,6 +68,15 @@ class WebOsSocketTest {
                 withTimeout(5_000) { client.replies.receive() }
                 assertEquals("stored", messages.take().getJSONObject("payload").getString("client-key"))
             }
+        }
+    }
+
+    @Test fun closingPairedConnectionCompletesNormalWebSocketHandshake() = runBlocking {
+        tv().use { server ->
+            WebOsSocket("127.0.0.1", Pairing(pin, "stored"), server.port).use { client ->
+                withTimeout(5_000) { assertTrue(client.replies.receive() is Reply.Registered) }
+            }
+            assertEquals(1000, closes.poll(5, TimeUnit.SECONDS))
         }
     }
 

@@ -51,6 +51,7 @@ class WebOsSocket internal constructor(
     override val fingerprint: String? get() = trust.fingerprint
     override val replies = Channel<Reply>(Channel.BUFFERED)
     private val socket: WebSocket
+    @Volatile private var opened = false
 
     init {
         require(isLocalAddress(address) || address == "127.0.0.1")
@@ -67,6 +68,7 @@ class WebOsSocket internal constructor(
     }
 
     override fun onOpen(webSocket: WebSocket, response: Response) {
+        opened = true
         if (!webSocket.send(WebOs.register(pairing?.key))) replies.close(IOException("Registration failed"))
     }
 
@@ -87,7 +89,7 @@ class WebOsSocket internal constructor(
     override fun send(message: String) = socket.send(message)
 
     override fun close() {
-        socket.cancel()
+        if (opened) socket.close(1000, null) else socket.cancel()
         replies.close()
     }
 }
