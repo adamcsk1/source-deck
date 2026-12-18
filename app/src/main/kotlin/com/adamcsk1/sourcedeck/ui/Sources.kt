@@ -104,6 +104,8 @@ fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit
         ) {
             if (state.problem != null) {
                 Caption(state.problem.message(), Warning)
+            } else if (state.storageFailure == StorageFailure.SAVE) {
+                Caption("Changes not saved. Open Settings to retry.", Warning)
             } else {
                 val action = when {
                     panelFocused -> "Turn off screen · Press OK again to wake"

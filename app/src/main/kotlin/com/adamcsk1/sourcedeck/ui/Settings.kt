@@ -28,8 +28,9 @@ private enum class Page { SETTINGS, HOME, INPUTS, CUSTOMIZE, FORGET }
 
 @Composable
 fun Settings(state: DeckState, deck: Deck, close: () -> Unit) {
-    var page by remember { mutableStateOf(Page.SETTINGS) }
-    var selected by remember { mutableStateOf(state.inputs.first()) }
+    val first = state.inputs.firstOrNull() ?: return NoPorts(state, deck)
+    var page by remember(state.inputs) { mutableStateOf(Page.SETTINGS) }
+    var selected by remember(state.inputs) { mutableStateOf(first) }
     fun back() {
         when (page) {
             Page.SETTINGS -> close()
@@ -42,10 +43,12 @@ fun Settings(state: DeckState, deck: Deck, close: () -> Unit) {
     when (page) {
         Page.SETTINGS -> SplitScreen(
             "Settings",
-            "Your LG TV is connected. Changes are saved on this Fire TV.",
+            if (state.storageFailure == StorageFailure.SAVE) "Changes could not be saved on this Fire TV."
+            else "Your LG TV is connected. Changes are saved on this Fire TV.",
             extra = { Caption("LG webOS  ·  ${state.profile.address}", Mint) },
         ) {
             val port = state.inputs.find { it.id == state.home }?.port
+            if (state.storageFailure == StorageFailure.SAVE) Action("Retry save", wide, onClick = deck::retrySave)
             Action("Fire TV input", wide.initialFocus(), value = port) { page = Page.HOME }
             Action("Source names & icons", wide) { page = Page.INPUTS }
             Action("Show disconnected", wide, value = if (state.profile.showDisconnected) "On" else "Off") {
@@ -78,16 +81,20 @@ fun Settings(state: DeckState, deck: Deck, close: () -> Unit) {
             deck.customize(selected.id, it)
             back()
         }
-        Page.FORGET -> SplitScreen(
-            "Forget this TV?",
-            "This removes pairing, the return port and custom cards from this Fire TV.",
-        ) {
-            Action("Cancel", wide.initialFocus()) { back() }
-            Action("Forget TV", wide) {
-                close()
-                deck.forget()
-            }
-        }
+        Page.FORGET -> ForgetConfirmation(deck, cancel = ::back)
+    }
+}
+
+@Composable
+fun ForgetConfirmation(deck: Deck, failed: Boolean = false, cancel: () -> Unit) {
+    BackHandler { cancel() }
+    SplitScreen(
+        "Forget this TV?",
+        if (failed) "The saved profile could not be removed. Your pairing may still be on this Fire TV."
+        else "This removes pairing, the return port and custom cards from this Fire TV.",
+    ) {
+        Action("Cancel", Modifier.fillMaxWidth().initialFocus(), onClick = cancel)
+        Action(if (failed) "Retry deletion" else "Forget TV", Modifier.fillMaxWidth(), onClick = deck::forget)
     }
 }
 

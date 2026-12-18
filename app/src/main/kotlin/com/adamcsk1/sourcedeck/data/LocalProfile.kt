@@ -40,10 +40,11 @@ class LocalProfile(context: Context) : ProfileStore {
         store.data.first()[profileKey]?.let { cipher.decrypt(it) } ?: Profile()
     }
 
-    override suspend fun save(profile: Profile) {
+    override suspend fun save(profile: Profile): Unit = withContext(Dispatchers.IO) {
+        val encrypted = if (profile.address.isBlank()) null else cipher.encrypt(profile)
         store.edit {
-            if (profile.address.isBlank()) it.remove(profileKey)
-            else it[profileKey] = cipher.encrypt(profile)
+            if (encrypted == null) it.remove(profileKey) else it[profileKey] = encrypted
         }
+        Unit
     }
 }

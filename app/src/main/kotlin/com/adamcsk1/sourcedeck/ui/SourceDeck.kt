@@ -41,9 +41,10 @@ private fun Modifier.freshSelect(): Modifier {
 @Composable
 fun SourceDeck(deck: Deck) {
     val state by deck.state.collectAsState()
-    var settings by remember { mutableStateOf(false) }
+    var settings by remember(state.phase) { mutableStateOf(false) }
     val connecting = state.phase == Phase.CONNECTING || state.phase == Phase.PAIRING
     BackHandler(connecting && !state.hasDialog) { deck.editConnection() }
+    BackHandler(state.phase == Phase.FORGETTING) {}
     Box(
         Modifier.fillMaxSize().freshSelect().background(
             Brush.linearGradient(listOf(Color(0xFF11243B), Ink, Color(0xFF080C18))),
@@ -52,11 +53,11 @@ fun SourceDeck(deck: Deck) {
         when {
             state.phase == Phase.SETUP -> AddressScreen(state) { deck.connect(it) }
             state.phase != Phase.READY && !state.hasDialog -> ConnectionScreen(state, deck)
-            settings -> Settings(state, deck) { settings = false }
             state.home == null && !state.hasDialog -> {
                 if (state.inputs.any { it.hdmi }) HomePicker(state, deck::chooseHome)
                 else NoPorts(state, deck)
             }
+            settings -> Settings(state, deck) { settings = false }
             else -> Sources(state, { settings = true }, deck::select, deck::turnScreenOff)
         }
         if (state.hasDialog) {

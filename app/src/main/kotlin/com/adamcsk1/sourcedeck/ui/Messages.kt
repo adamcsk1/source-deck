@@ -4,7 +4,6 @@ import com.adamcsk1.sourcedeck.control.Problem
 
 fun Problem.message() = when (this) {
     Problem.ADDRESS -> "Enter a private IPv4 address, for example 192.168.1.20."
-    Problem.STORAGE -> "Could not read or save TV settings. Try pairing again."
     Problem.UNREACHABLE -> "Check the TV is on, on the same network, and allows mobile TV control."
     Problem.CERTIFICATE -> "Could not verify the TV. Check its address before pairing again."
     Problem.PAIRING -> "Pairing failed. Accept the request on your LG TV."

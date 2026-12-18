@@ -7,10 +7,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
 import javax.net.ssl.SSLException
 
-enum class Phase { LOADING, SETUP, CONNECTING, PAIRING, READY, OFFLINE }
+enum class Phase { LOADING, SETUP, CONNECTING, PAIRING, READY, OFFLINE, FORGETTING }
+
+enum class StorageFailure { LOAD, SAVE, DELETE }
 
 enum class Problem {
-    ADDRESS, STORAGE, UNREACHABLE, CERTIFICATE, PAIRING, INPUTS, SWITCH, TIMEOUT, SCREEN_OFF, SCREEN_ON, SCREEN_TIMEOUT
+    ADDRESS, UNREACHABLE, CERTIFICATE, PAIRING, INPUTS, SWITCH, TIMEOUT, SCREEN_OFF, SCREEN_ON, SCREEN_TIMEOUT
 }
 
 sealed interface Recovery {
@@ -36,6 +38,7 @@ data class DeckState(
     val active: String? = null,
     val recovery: Recovery? = null,
     val problem: Problem? = null,
+    val storageFailure: StorageFailure? = null,
 ) {
     val away get() = (recovery as? Recovery.Return)?.away
     val wakeDialog get() = recovery is Recovery.Wake
@@ -73,20 +76,34 @@ class Deck(
     init {
         scope.launch {
             for (profile in saves) {
-                try {
+                val deleting = profile.address.isEmpty()
+                val failure = try {
                     store.save(profile)
+                    null
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
-                    screen = screen.copy(problem = Problem.STORAGE)
+                    if (deleting) StorageFailure.DELETE else StorageFailure.SAVE
+                }
+                if (deleting) {
+                    screen = if (failure == null) DeckState(phase = Phase.SETUP)
+                    else screen.copy(phase = Phase.OFFLINE, storageFailure = failure)
+                } else if (screen.profile == profile && screen.phase != Phase.FORGETTING) {
+                    screen = screen.copy(storageFailure = failure)
                 }
             }
         }
+        load()
+    }
+
+    fun load() {
+        if (screen.phase != Phase.LOADING && screen.storageFailure !in listOf(StorageFailure.LOAD, StorageFailure.DELETE)) return
+        screen = DeckState()
         scope.launch {
             val saved = try {
                 store.load()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                screen = DeckState(phase = Phase.SETUP, problem = Problem.STORAGE)
+                screen = DeckState(phase = Phase.OFFLINE, storageFailure = StorageFailure.LOAD)
                 return@launch
             }
             screen = DeckState(saved, Phase.SETUP)
@@ -95,6 +112,7 @@ class Deck(
     }
 
     fun connect(address: String, pairAgain: Boolean = false) {
+        if (screen.phase == Phase.FORGETTING || screen.phase == Phase.LOADING || screen.storageFailure == StorageFailure.LOAD) return
         if (!isLocalAddress(address)) {
             screen = screen.copy(problem = Problem.ADDRESS)
             return
@@ -110,7 +128,7 @@ class Deck(
         if (!sameTV || pairAgain) {
             clearPending()
             legacyPanel = false
-            screen = DeckState(profile, Phase.CONNECTING)
+            screen = DeckState(profile, Phase.CONNECTING, storageFailure = screen.storageFailure)
         }
         connection = scope.launch {
             var retries = 0
@@ -247,8 +265,13 @@ class Deck(
     fun toggleDisconnected() = save(screen.profile.copy(showDisconnected = !screen.profile.showDisconnected))
 
     private fun save(profile: Profile) {
+        if (screen.phase == Phase.FORGETTING || profile.address.isEmpty()) return
         screen = screen.copy(profile = profile)
         saves.trySend(profile)
+    }
+
+    fun retrySave() {
+        if (screen.storageFailure == StorageFailure.SAVE) save(screen.profile)
     }
 
     fun select(id: String) {
@@ -353,12 +376,14 @@ class Deck(
         clearPending()
         link = null
         legacyPanel = false
-        screen = DeckState(screen.profile, Phase.SETUP)
+        screen = DeckState(screen.profile, Phase.SETUP, storageFailure = screen.storageFailure)
     }
 
     fun forget() {
+        if (screen.phase == Phase.FORGETTING) return
         editConnection()
-        screen = DeckState(phase = Phase.SETUP)
+        // Keep the previous profile until the serialized writer confirms deletion.
+        screen = screen.copy(phase = Phase.FORGETTING, storageFailure = null)
         saves.trySend(Profile())
     }
 }

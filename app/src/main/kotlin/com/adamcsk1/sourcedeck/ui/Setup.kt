@@ -51,7 +51,7 @@ fun SplitScreen(
 @Composable
 fun AddressScreen(state: DeckState, connect: (String) -> Unit) {
     var ip by remember { mutableStateOf(state.profile.address) }
-    var error by remember { mutableStateOf(state.problem) }
+    var error by remember(state.problem) { mutableStateOf(state.problem) }
     fun type(key: Char) {
         error = null
         ip = editAddress(ip, key)
@@ -107,6 +107,21 @@ fun AddressScreen(state: DeckState, connect: (String) -> Unit) {
 
 @Composable
 fun ConnectionScreen(state: DeckState, deck: Deck) {
+    if (state.phase == Phase.FORGETTING) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Heading("Forgetting TV…") }
+        return
+    }
+    if (state.storageFailure == StorageFailure.DELETE) {
+        return ForgetConfirmation(deck, failed = true, cancel = deck::load)
+    }
+    var confirming by remember { mutableStateOf(false) }
+    if (confirming) return ForgetConfirmation(deck) { confirming = false }
+    if (state.storageFailure == StorageFailure.LOAD) {
+        return SplitScreen("Can’t read TV settings", "Retry before replacing your saved pairing and cards.") {
+            Action("Try again", Modifier.fillMaxWidth().initialFocus(), onClick = deck::load)
+            Action("Forget TV", Modifier.fillMaxWidth()) { confirming = true }
+        }
+    }
     if (state.phase == Phase.LOADING) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Brand() }
         return
@@ -129,7 +144,7 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
         Action(if (offline) "Change TV address" else "Cancel", Modifier.fillMaxWidth().initialFocus(!offline)) {
             deck.editConnection()
         }
-        if (offline) Action("Forget TV", Modifier.fillMaxWidth()) { deck.forget() }
+        if (offline) Action("Forget TV", Modifier.fillMaxWidth()) { confirming = true }
     }
 }
 

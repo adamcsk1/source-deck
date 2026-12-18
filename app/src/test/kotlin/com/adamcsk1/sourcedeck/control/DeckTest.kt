@@ -1,6 +1,7 @@
 package com.adamcsk1.sourcedeck.control
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.*
 import org.json.JSONObject
@@ -28,8 +29,10 @@ class DeckTest {
     private class Memory : ProfileStore {
         var saved = Profile()
         var broken = false
+        var saving: CompletableDeferred<Unit>? = null
         override suspend fun load(): Profile = if (broken) throw IOException() else saved
         override suspend fun save(profile: Profile) {
+            saving?.await()
             if (broken) throw IOException()
             saved = profile
         }
@@ -477,15 +480,66 @@ class DeckTest {
     }
 
     @Test fun brokenEncryptedStorageIsRecoverableAndNotSilentlyOverwritten() = runTest {
+        val original = Profile(address, Pairing("pin", "saved"), stick.id)
+        store.saved = original
         store.broken = true
         start()
-        assertEquals(Problem.STORAGE, state.problem)
+        assertEquals(StorageFailure.LOAD, state.storageFailure)
+        deck.connect(address)
+        runCurrent()
         assertTrue(links.isEmpty())
+        store.broken = false
+        deck.load()
+        runCurrent()
+        inject(registered, home, sources)
+        assertNull(state.storageFailure)
+        assertEquals(original, store.saved)
+        assertEquals(Phase.READY, state.phase)
+    }
+
+    @Test fun failedSaveSurvivesInputUpdatesAndCommandSuccessUntilRetried() = runTest {
+        start()
+        store.broken = true
         deck.connect(address)
         runCurrent()
         inject(registered, home, sources)
-        assertEquals(Problem.STORAGE, state.problem)
-        assertEquals(Phase.READY, state.phase)
+        assertEquals(StorageFailure.SAVE, state.storageFailure)
+        deck.turnScreenOff()
+        inject(Reply.ScreenChanged("screen-1"), sources)
+        assertEquals(StorageFailure.SAVE, state.storageFailure)
+        deck.turnScreenOn()
+        inject(Reply.ScreenChanged("screen-2"))
+        store.broken = false
+        deck.retrySave()
+        runCurrent()
+        assertEquals(state.profile, store.saved)
+        assertNull(state.storageFailure)
+    }
+
+    @Test fun forgetWaitsForWritesAndExposesFailedDeletionForRetry() = runTest {
+        ready()
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        deck.toggleDisconnected()
+        runCurrent()
+        deck.forget()
+        deck.connect(address)
+        deck.toggleDisconnected()
+        runCurrent()
+        assertEquals(Phase.FORGETTING, state.phase)
+        assertNotNull(state.profile.pairing)
+        assertTrue(link.closed)
+        store.broken = true
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(StorageFailure.DELETE, state.storageFailure)
+        assertNotNull(state.profile.pairing)
+        assertNotNull(store.saved.pairing)
+        store.broken = false
+        deck.forget()
+        runCurrent()
+        assertEquals(DeckState(phase = Phase.SETUP), state)
+        assertEquals(Profile(), store.saved)
     }
 
     @Test fun cancelledPairingCannotReplaceTheNextConnection() = runTest {
