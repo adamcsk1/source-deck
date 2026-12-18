@@ -1,0 +1,93 @@
+package com.adamcsk1.sourcedeck.network
+
+import com.adamcsk1.sourcedeck.control.*
+import kotlinx.coroutines.channels.Channel
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
+import java.io.IOException
+import java.net.Proxy
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
+
+private val transport = OkHttpClient.Builder()
+    .proxy(Proxy.NO_PROXY)
+    .followRedirects(false)
+    .connectTimeout(6, TimeUnit.SECONDS)
+    .pingInterval(20, TimeUnit.SECONDS)
+    .build()
+
+// webOS uses self-signed certificates. Only the initial, keyless pairing can learn a new pin.
+private class TvTrust(private val expected: String?) : X509TrustManager {
+    @Volatile var fingerprint: String? = null
+        private set
+
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+        val leaf = chain.firstOrNull() ?: throw CertificateException("Missing TV certificate")
+        val pin = leaf.encoded.toByteString().sha256().hex()
+        if (expected != null && pin != expected) throw CertificateException("TV identity changed")
+        fingerprint = pin
+    }
+
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
+        throw CertificateException("Client certificates are not supported")
+    }
+
+    override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
+}
+
+class WebOsSocket internal constructor(
+    address: String,
+    private val pairing: Pairing?,
+    port: Int = 3001,
+) : WebSocketListener(), TvLink {
+    private val trust = TvTrust(pairing?.fingerprint)
+    override val fingerprint: String? get() = trust.fingerprint
+    override val replies = Channel<Reply>(Channel.BUFFERED)
+    private val socket: WebSocket
+
+    init {
+        require(isLocalAddress(address) || address == "127.0.0.1")
+        val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        val client = transport.newBuilder()
+            .sslSocketFactory(tls.socketFactory, trust)
+            .hostnameVerifier { host, session ->
+                host == address && session.peerCertificates.firstOrNull()?.encoded
+                    ?.toByteString()?.sha256()?.hex() == trust.fingerprint
+            }
+            .build()
+        val request = Request.Builder().url("wss://$address:$port/").build()
+        socket = client.newWebSocket(request, this)
+    }
+
+    override fun onOpen(webSocket: WebSocket, response: Response) {
+        if (!webSocket.send(WebOs.register(pairing?.key))) replies.close(IOException("Registration failed"))
+    }
+
+    override fun onMessage(webSocket: WebSocket, text: String) {
+        val reply = WebOs.parse(text) ?: return
+        if (!replies.trySend(reply).isSuccess) replies.close(IOException("TV response queue full"))
+    }
+
+    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        webSocket.close(1000, null)
+        replies.close()
+    }
+
+    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        replies.close(t)
+    }
+
+    override fun send(message: String) = socket.send(message)
+
+    override fun close() {
+        socket.cancel()
+        replies.close()
+    }
+}
