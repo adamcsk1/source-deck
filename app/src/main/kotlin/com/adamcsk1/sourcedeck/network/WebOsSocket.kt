@@ -7,8 +7,10 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import java.io.IOException
+import java.net.ProtocolException
 import java.net.Proxy
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -49,7 +51,7 @@ class WebOsSocket internal constructor(
     port: Int = 3001,
 ) : WebSocketListener(), TvLink {
     private val trust = TvTrust(expectedPin)
-    override val replies = Channel<Reply>(Channel.BUFFERED)
+    override val replies = Channel<Reply>(16)
     private val socket: WebSocket
     @Volatile private var opened = false
 
@@ -72,6 +74,7 @@ class WebOsSocket internal constructor(
         opened = true
         if (expectedPin == null) {
             replies.trySend(Reply.Certificate(checkNotNull(trust.fingerprint)))
+            webSocket.cancel()
         } else if (!webSocket.send(WebOs.register(key))) {
             replies.close(IOException("Registration failed"))
         }
@@ -79,8 +82,19 @@ class WebOsSocket internal constructor(
 
     override fun onMessage(webSocket: WebSocket, text: String) {
         if (expectedPin == null) return
-        val reply = WebOs.parse(text) ?: return
-        if (!replies.trySend(reply).isSuccess) replies.close(IOException("TV response queue full"))
+        // OkHttp delivers complete messages; reject oversize data before building a JSON tree.
+        try {
+            val reply = WebOs.parse(text) ?: return
+            if (!replies.trySend(reply).isSuccess) throw ProtocolException("TV response queue full")
+        } catch (error: ProtocolException) {
+            replies.close(error)
+            webSocket.cancel()
+        }
+    }
+
+    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+        replies.close(ProtocolException("Unexpected binary TV message"))
+        webSocket.cancel()
     }
 
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -89,7 +103,7 @@ class WebOsSocket internal constructor(
     }
 
     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-        replies.close(t)
+        replies.close(if (t is IOException) t else IOException("TV connection failed", t))
     }
 
     override fun send(message: String) = expectedPin != null && socket.send(message)

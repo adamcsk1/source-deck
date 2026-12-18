@@ -433,6 +433,14 @@ class DeckTest {
         assertEquals(Problem.UNREACHABLE, state.problem)
     }
 
+    @Test fun invalidProtocolDoesNotTriggerReconnectLoop() = runTest {
+        ready()
+        link.replies.close(java.net.ProtocolException())
+        advanceTimeBy(60_000)
+        assertEquals(1, links.size)
+        assertEquals(Problem.PROTOCOL, state.problem)
+    }
+
     @Test fun cleanDropsDuringRegistrationAndDiscoveryAreTransportFailures() = runTest {
         ready()
         link.replies.close()

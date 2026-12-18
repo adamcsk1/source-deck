@@ -7,6 +7,7 @@ fun Problem.message() = when (this) {
     Problem.UNREACHABLE -> "Check the TV is on, on the same network, and allows mobile TV control."
     Problem.CERTIFICATE -> "Could not verify the TV certificate. Check the TV address and fingerprint before replacing it."
     Problem.PAIRING -> "Pairing failed. Accept the request on your LG TV."
+    Problem.PROTOCOL -> "The TV sent an unsupported response. Check the TV address before retrying."
     Problem.INPUTS -> "The TV did not return its inputs. Try refreshing the connection."
     Problem.SWITCH -> "Could not switch inputs. Check the device and try again."
     Problem.TIMEOUT -> "The TV did not confirm the change. Press OK to return."

@@ -1,8 +1,10 @@
 package com.adamcsk1.sourcedeck.control
 
+import okio.utf8Size
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.net.ProtocolException
 
 sealed interface Reply {
     // Supplied by the TLS handshake only, never by a webOS message.
@@ -20,6 +22,10 @@ object WebOs {
     const val REGISTER = "pair"
     const val INPUTS = "inputs"
     const val FOREGROUND = "foreground"
+    private const val MAX_MESSAGE_BYTES = 64 * 1024
+    private const val MAX_DEVICES = 64
+    private const val MAX_APP_ID = 256
+    private const val MAX_KEY = 512
 
     fun register(key: String?): String {
         val permissions = JSONArray(
@@ -58,12 +64,17 @@ object WebOs {
         .put("id", id).put("uri", "ssap://$path").put("payload", payload).toString()
 
     fun parse(text: String): Reply? {
+        // Android's recursive JSON parser has no depth limit. Bound containers before parsing.
+        if (text.length > MAX_MESSAGE_BYTES || text.utf8Size() > MAX_MESSAGE_BYTES ||
+            text.count { it == '[' || it == '{' } > 192
+        ) throw ProtocolException("TV response exceeds protocol limits")
         val message = try {
             JSONObject(text)
         } catch (_: JSONException) {
             return null
         }
-        val id = message.optString("id")
+        val id = (message.opt("id") as? String).orEmpty()
+        if (id.length > 64) return null
         val type = message.optString("type")
         val payload = message.optJSONObject("payload")
         // webOS 4.x can report this error even though the legacy panel command succeeded.
@@ -73,13 +84,20 @@ object WebOs {
         if (type == "error" || payload?.optBoolean("returnValue", true) == false) {
             return Reply.Rejected(id, missingService = message.optString("error").startsWith("404 "))
         }
-        if (type == "registered") return Reply.Registered(payload?.text("client-key"))
+        if (type == "registered") {
+            val key = payload?.text("client-key")
+            if (payload?.has("client-key") == true && (key == null || key.length > MAX_KEY)) {
+                return Reply.Rejected(REGISTER)
+            }
+            return Reply.Registered(key)
+        }
         if (type != "response" || payload == null) return null
         return when (id) {
             REGISTER -> Reply.Prompt
-            INPUTS -> payload.optJSONArray("devices")?.let { Reply.Sources(decodeInputs(it)) }
+            INPUTS -> payload.optJSONArray("devices")?.takeIf { it.length() <= MAX_DEVICES }
+                ?.let { Reply.Sources(decodeInputs(it)) }
                 ?: Reply.Rejected(id)
-            FOREGROUND -> Reply.Foreground(payload.text("appId"))
+            FOREGROUND -> Reply.Foreground(payload.appId())
             else -> when {
                 !payload.optBoolean("returnValue") -> null
                 id.startsWith("switch-") -> Reply.Switched(id)
@@ -100,9 +118,10 @@ object WebOs {
             val generic = label.isEmpty() || label.replace(" ", "").equals(id.replace("_", ""), true)
             val name = if (generic) item.text("extendedName") ?: label else label
             val connected = item.opt("connected") as? Boolean
-            add(Input(id, name.take(80), item.text("appId"), connected))
+            add(Input(id, name.take(80), item.appId(), connected))
         }
     }.distinctBy { it.id }
 
     private fun JSONObject.text(key: String) = (opt(key) as? String)?.trim()?.ifEmpty { null }
+    private fun JSONObject.appId() = text("appId")?.takeIf { it.length <= MAX_APP_ID }
 }

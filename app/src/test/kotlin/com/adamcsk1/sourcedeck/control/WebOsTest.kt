@@ -3,6 +3,7 @@ package com.adamcsk1.sourcedeck.control
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.net.ProtocolException
 
 class WebOsTest {
     @Test fun firstPairPromptsAndReconnectSuppliesSavedKey() {
@@ -92,6 +93,25 @@ class WebOsTest {
         assertNull(WebOs.parse("""{"id":"switch-1","type":"response"}"""))
         assertNull(response("switch-1", "{}"))
         assertNull(response("other", """{"returnValue":true}"""))
+    }
+
+    @Test fun oversizedMessagesAndDeepContainersFailBeforeJsonParsing() {
+        assertThrows(ProtocolException::class.java) { WebOs.parse("x".repeat(65_537)) }
+        assertThrows(ProtocolException::class.java) { WebOs.parse("é".repeat(32_769)) }
+        assertThrows(ProtocolException::class.java) { WebOs.parse("[".repeat(1_000)) }
+    }
+
+    @Test fun oversizedFieldsCannotBecomeCredentialsOrForegroundMatches() {
+        val large = "x".repeat(513)
+        val registration = """{"type":"registered","payload":{"client-key":"$large"}}"""
+        assertEquals(Reply.Rejected(WebOs.REGISTER), WebOs.parse(registration))
+        assertNull(response("switch-$large", """{"returnValue":true}"""))
+        assertEquals(Reply.Foreground(null), response("foreground", """{"appId":"$large"}"""))
+        val device = """{"id":"HDMI_1","appId":"$large"}"""
+        val result = response("inputs", """{"devices":[$device]}""") as Reply.Sources
+        assertNull(result.inputs.single().appId)
+        val many = List(65) { device }.joinToString(",")
+        assertEquals(Reply.Rejected(WebOs.INPUTS), response("inputs", """{"devices":[$many]}"""))
     }
 
     private fun response(id: String, payload: String) =

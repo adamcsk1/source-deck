@@ -5,6 +5,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
+import java.net.ProtocolException
 import javax.net.ssl.SSLException
 
 enum class Phase { LOADING, SETUP, CONNECTING, VERIFYING, PAIRING, READY, OFFLINE, FORGETTING }
@@ -12,7 +13,7 @@ enum class Phase { LOADING, SETUP, CONNECTING, VERIFYING, PAIRING, READY, OFFLIN
 enum class StorageFailure { LOAD, SAVE, DELETE }
 
 enum class Problem {
-    ADDRESS, UNREACHABLE, CERTIFICATE, PAIRING, INPUTS, SWITCH, TIMEOUT, SCREEN_OFF, SCREEN_ON, SCREEN_TIMEOUT
+    ADDRESS, UNREACHABLE, CERTIFICATE, PAIRING, PROTOCOL, INPUTS, SWITCH, TIMEOUT, SCREEN_OFF, SCREEN_ON, SCREEN_TIMEOUT
 }
 
 private sealed interface Operation {
@@ -172,6 +173,8 @@ class Deck(
                     }
                 } catch (_: SSLException) {
                     Problem.CERTIFICATE
+                } catch (_: ProtocolException) {
+                    Problem.PROTOCOL
                 } catch (_: IOException) {
                     Problem.UNREACHABLE
                 } catch (_: java.security.GeneralSecurityException) {

@@ -14,6 +14,7 @@ import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.net.ProtocolException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
@@ -24,7 +25,9 @@ class WebOsSocketTest {
     private val messages = LinkedBlockingQueue<JSONObject>()
     private val closes = LinkedBlockingQueue<Int>()
 
-    private fun tv(): MockWebServer {
+    private fun tv(onRequest: (WebSocket) -> Unit = {
+        it.send("""{"type":"response","id":"inputs","payload":{"devices":[]}}""")
+    }): MockWebServer {
         val tls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
         return MockWebServer().apply {
             useHttps(tls.sslSocketFactory(), false)
@@ -39,7 +42,7 @@ class WebOsSocketTest {
                     messages.add(packet)
                     when (packet.getString("type")) {
                         "register" -> webSocket.send("""{"type":"registered","payload":{"client-key":"new"}}""")
-                        "request" -> webSocket.send("""{"type":"response","id":"inputs","payload":{"devices":[]}}""")
+                        "request" -> onRequest(webSocket)
                     }
                 }
             }))
@@ -53,8 +56,23 @@ class WebOsSocketTest {
                 assertEquals(Reply.Certificate(pin), withTimeout(5_000) { client.replies.receive() })
                 assertFalse(client.send(WebOs.inputs()))
             }
-            assertEquals(1000, closes.poll(5, TimeUnit.SECONDS))
-            assertTrue(messages.isEmpty())
+            assertNull(messages.poll(100, TimeUnit.MILLISECONDS))
+        }
+    }
+
+    @Test fun oversizedAndBinaryMessagesTerminateTransport() = runBlocking {
+        for (binary in listOf(false, true)) {
+            tv { ws ->
+                if (binary) ws.send(byteArrayOf(1).toByteString()) else ws.send("x".repeat(65_537))
+            }.use { server ->
+                WebOsSocket("127.0.0.1", pin, null, server.port).use { client ->
+                    withTimeout(5_000) {
+                        assertTrue(client.replies.receive() is Reply.Registered)
+                        assertTrue(client.send(WebOs.inputs()))
+                        assertTrue(client.replies.receiveCatching().exceptionOrNull() is ProtocolException)
+                    }
+                }
+            }
         }
     }
 
