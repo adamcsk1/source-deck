@@ -225,7 +225,7 @@ class Deck(
                 when (reply) {
                     is Reply.Registered -> return@withTimeoutOrNull reply
                     Reply.Prompt -> screen = screen.copy(phase = Phase.PAIRING)
-                    is Reply.Rejected -> return@withTimeoutOrNull null
+                    is Reply.Rejected -> if (reply.request == WebOs.REGISTER) return@withTimeoutOrNull null
                     else -> continue
                 }
             }

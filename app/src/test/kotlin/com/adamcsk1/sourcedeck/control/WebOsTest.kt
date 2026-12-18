@@ -61,7 +61,7 @@ class WebOsTest {
             {"id":"inputs","type":"response","payload":{"returnValue":true,"devices":[
               {"id":"HDMI_1","appId":"lg.one","label":" PS5 ","extendedName":"Console","connected":true},
               {"id":"HDMI_2","label":"HDMI 2","extendedName":"Xbox","connected":false},
-              {"id":"AV_1","label":null}, {"id":"HDMI_1","label":"Duplicate"},
+              {"id":"AV_1","label":null}, {"id":"HDMI_1","label":"Duplicate"}, {"id":"HDMI_SETTINGS"},
               {"id":"com.netflix.app"}, {"id":"netflix","type":"app"}, {"id":"store","isApp":true},
               {"id":" "}, {"id":null}, null, 2, {"label":"Missing"}
             ]}}
@@ -93,6 +93,21 @@ class WebOsTest {
         assertNull(WebOs.parse("""{"id":"switch-1","type":"response"}"""))
         assertNull(response("switch-1", "{}"))
         assertNull(response("other", """{"returnValue":true}"""))
+    }
+
+    @Test fun registrationRequiresCorrelatedSuccessEvenOnReconnect() {
+        for (id in listOf("\"other\"", "\"\"", "null", "42")) {
+            assertNull(WebOs.parse("""{"type":"registered","id":$id,"payload":{"client-key":"new"}}"""))
+        }
+        assertNull(WebOs.parse("""{"type":"registered","id":"unrelated"}"""))
+        val denied = Reply.Rejected(WebOs.REGISTER)
+        assertEquals(denied, WebOs.parse("""{"type":"registered","id":"pair"}"""))
+        for (payload in listOf("null", "{}", """{"client-key":" "}""", """{"returnValue":"true"}""",
+            """{"client-key":"abc","returnValue":false}""", """{"client-key":false,"returnValue":true}""")) {
+            assertEquals(denied, WebOs.parse("""{"type":"registered","payload":$payload}"""))
+        }
+        assertEquals(Reply.Registered(null), WebOs.parse("""{"type":"registered","payload":{"returnValue":true}}"""))
+        assertEquals(Reply.Registered("abc"), WebOs.parse("""{"type":"registered","id":"pair","payload":{"client-key":"abc"}}"""))
     }
 
     @Test fun oversizedMessagesAndDeepContainersFailBeforeJsonParsing() {

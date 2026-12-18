@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class InputTest {
+    @Test fun onlyNumericHdmiPortsAreEligibleForReturn() {
+        for (id in listOf("HDMI_1", "hdmi2", "HDMI_12")) assertTrue(id, Input(id, "", null, null).hdmi)
+        for (id in listOf("HDMI", "HDMI_", "HDMI_SETTINGS", "HDMI_1_APP", "HDMI_0", "HDMI_01", "HDMI_123")) {
+            assertFalse(id, Input(id, "", null, null).hdmi)
+        }
+    }
+
     @Test fun onlyPrivateUnambiguousIpv4AddressesPass() {
         listOf("192.168.1.10", "10.0.0.1", "172.16.0.1", "172.31.255.254").forEach {
             assertTrue(it, isLocalAddress(it))

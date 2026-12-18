@@ -77,19 +77,23 @@ object WebOs {
         if (id.length > 64) return null
         val type = message.optString("type")
         val payload = message.optJSONObject("payload")
+        if (type == "registered") {
+            // Some webOS versions omit the ID. Never accept a conflicting ID or infer success from a stored key.
+            if (message.has("id") && id != REGISTER) return null
+            if (payload == null) return Reply.Rejected(REGISTER)
+            val success = payload.opt("returnValue") == true
+            if (payload.has("returnValue") && !success) return Reply.Rejected(REGISTER)
+            val key = payload.text("client-key")
+            if (key == null && (payload.has("client-key") || !success)) return Reply.Rejected(REGISTER)
+            if (key != null && key.length > MAX_KEY) return Reply.Rejected(REGISTER)
+            return Reply.Registered(key)
+        }
         // webOS 4.x can report this error even though the legacy panel command succeeded.
         if (id.startsWith("screen-legacy-") && payload?.optString("errorCode") == "POWER_ERROR_0005") {
             return Reply.ScreenChanged(id)
         }
         if (type == "error" || payload?.optBoolean("returnValue", true) == false) {
             return Reply.Rejected(id, missingService = message.optString("error").startsWith("404 "))
-        }
-        if (type == "registered") {
-            val key = payload?.text("client-key")
-            if (payload?.has("client-key") == true && (key == null || key.length > MAX_KEY)) {
-                return Reply.Rejected(REGISTER)
-            }
-            return Reply.Registered(key)
         }
         if (type != "response" || payload == null) return null
         return when (id) {
@@ -113,6 +117,7 @@ object WebOs {
         for (index in 0 until devices.length()) {
             val item = devices.optJSONObject(index) ?: continue
             val id = item.text("id")?.takeIf(portId::matches) ?: continue
+            if (id.startsWith("HDMI", ignoreCase = true) && !isHdmiId(id)) continue
             if (item.optBoolean("isApp") || item.text("type").equals("app", true)) continue
             val label = item.text("label").orEmpty()
             val generic = label.isEmpty() || label.replace(" ", "").equals(id.replace("_", ""), true)

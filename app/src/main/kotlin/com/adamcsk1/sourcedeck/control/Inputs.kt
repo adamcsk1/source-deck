@@ -47,6 +47,9 @@ enum class Device(val title: String) {
 
 data class Customization(val name: String = "", val icon: Device? = null)
 
+private val hdmiId = Regex("""HDMI_?[1-9][0-9]?""", RegexOption.IGNORE_CASE)
+internal fun isHdmiId(id: String) = hdmiId.matches(id)
+
 data class Input(
     val id: String,
     val label: String,
@@ -54,7 +57,7 @@ data class Input(
     val connected: Boolean?,
 ) {
     val port = id.replace('_', ' ').replace(Regex("""(?<=[a-zA-Z])(?=\d)"""), " ").uppercase()
-    val hdmi = port.startsWith("HDMI")
+    val hdmi = isHdmiId(id)
 
     fun title(home: String?, custom: Customization?): String =
         custom?.name?.ifBlank { null } ?: when {

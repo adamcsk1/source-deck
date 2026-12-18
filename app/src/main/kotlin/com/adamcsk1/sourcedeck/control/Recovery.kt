@@ -12,7 +12,7 @@ sealed interface Recovery : Serializable {
 data class SavedRecovery(private val tv: String, private val action: Recovery) : Serializable {
     fun restore(profile: Profile): Recovery? {
         if (tv != profile.identity()) return null
-        if (action is Recovery.Return && action.home != profile.home) return null
+        if (action is Recovery.Return && (action.home != profile.home || !isHdmiId(action.home))) return null
         return action
     }
 
