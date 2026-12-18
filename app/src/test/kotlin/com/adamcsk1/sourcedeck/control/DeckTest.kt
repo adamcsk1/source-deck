@@ -1,0 +1,304 @@
+package com.adamcsk1.sourcedeck.control
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.test.*
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.IOException
+import javax.net.ssl.SSLHandshakeException
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DeckTest {
+    private val address = "192.168.1.40"
+    private val stick = Input("HDMI_2", "HDMI 2", "tv.stick", true)
+    private val game = Input("HDMI_1", "PS5", "tv.game", true)
+    private val av = Input("AV_1", "DVD", "tv.av", false)
+    private val sources = Reply.Sources(listOf(game, stick, av))
+    private val home = Reply.Foreground(stick.appId)
+    private val away = Reply.Foreground(game.appId)
+    private val registered = Reply.Registered("saved")
+    private val store = Memory()
+    private val links = mutableListOf<Link>()
+    private val link get() = links.last()
+    private lateinit var deck: Deck
+    private val state get() = deck.state.value
+
+    private class Memory : ProfileStore {
+        var saved = Profile()
+        var broken = false
+        override suspend fun load(): Profile = if (broken) throw IOException() else saved
+        override suspend fun save(profile: Profile) {
+            if (broken) throw IOException()
+            saved = profile
+        }
+    }
+
+    private class Link(val pairing: Pairing?) : TvLink {
+        override val replies = Channel<Reply>(Channel.UNLIMITED)
+        override val fingerprint = "pin"
+        val commands = mutableListOf<JSONObject>()
+        val switches get() = commands.filter { it.getString("uri") == "ssap://tv/switchInput" }
+            .map { it.getJSONObject("payload").getString("inputId") }
+        var writable = true
+        var closed = false
+        override fun send(message: String): Boolean {
+            if (writable) commands.add(JSONObject(message))
+            return writable
+        }
+        override fun close() {
+            closed = true
+            replies.close()
+        }
+    }
+
+    private fun TestScope.start() {
+        deck = Deck(backgroundScope, store) { _, pairing -> Link(pairing).also(links::add) }
+        runCurrent()
+    }
+
+    private fun TestScope.inject(vararg replies: Reply) {
+        replies.forEach { link.replies.trySend(it).getOrThrow() }
+        runCurrent()
+    }
+
+    private fun TestScope.ready() {
+        start()
+        deck.connect(address)
+        runCurrent()
+        inject(registered, home, sources)
+    }
+
+    @Test fun firstPairHandlesBothArrivalOrdersAndRemembersHome() = runTest {
+        start()
+        assertEquals(Phase.SETUP, state.phase)
+        deck.connect("bad")
+        assertEquals(Problem.ADDRESS, state.problem)
+        assertTrue(links.isEmpty())
+        deck.connect(address)
+        runCurrent()
+        inject(Reply.Prompt)
+        assertEquals(Phase.PAIRING, state.phase)
+        inject(registered, sources)
+        assertNull(state.home)
+        deck.select(game.id)
+        assertTrue(link.switches.isEmpty())
+        inject(home)
+        assertEquals(Phase.READY, state.phase)
+        assertEquals(stick.id, state.home)
+        assertEquals("saved", store.saved.pairing!!.key)
+        assertEquals("pin", store.saved.pairing!!.fingerprint)
+        assertEquals(stick.id, store.saved.home)
+        assertEquals(Device.FIRE_TV, state.icon(stick))
+        inject(away)
+        assertEquals(stick.id, state.home)
+    }
+
+    @Test fun unavailableForegroundDoesNotBlockManualHdmiSelection() = runTest {
+        start()
+        deck.connect(address)
+        runCurrent()
+        inject(registered, Reply.Rejected(WebOs.FOREGROUND), sources)
+        deck.chooseHome(av.id)
+        assertNull(state.home)
+        deck.chooseHome(stick.id)
+        inject(away)
+        assertEquals(stick.id, state.home)
+        assertEquals(game.id, state.active)
+        inject(Reply.Sources(listOf(av)))
+        assertNull(state.home)
+        assertNull(state.active)
+    }
+
+    @Test fun blindReturnUsesStoredPortAndIgnoresDuplicateOrStaleReplies() = runTest {
+        ready()
+        deck.select(stick.id)
+        deck.select("invalid")
+        assertTrue(link.switches.isEmpty())
+        deck.select(game.id)
+        deck.select(av.id)
+        assertEquals(game.id, state.away)
+        inject(home, Reply.Switched("switch-1"))
+        assertEquals(game.id, state.away)
+        deck.returnToFireTV()
+        deck.returnToFireTV()
+        inject(Reply.Rejected("switch-1"))
+        assertEquals(listOf(game.id, stick.id), link.switches)
+        assertEquals(game.id, state.away)
+        inject(Reply.Switched("switch-2"))
+        assertNull(state.away)
+        assertEquals(stick.id, state.active)
+    }
+
+    @Test fun freshOkCanReturnBeforeOutboundAcknowledgement() = runTest {
+        ready()
+        deck.select(game.id)
+        deck.returnToFireTV()
+        inject(Reply.Switched("switch-1"), Reply.Switched("switch-2"))
+        assertEquals(listOf(game.id, stick.id), link.switches)
+        assertNull(state.away)
+        assertEquals(stick.id, state.active)
+    }
+
+    @Test fun manualReturnRequiresEvidenceOfDeparture() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(home)
+        assertEquals(game.id, state.away)
+        inject(away, home, Reply.Switched("switch-1"))
+        assertNull(state.away)
+        assertEquals(stick.id, state.active)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
+    @Test fun cancelNeverSendsAnotherSwitch() = runTest {
+        ready()
+        deck.select(game.id)
+        deck.cancelReturn()
+        inject(Reply.Switched("switch-1"), away)
+        deck.returnToFireTV()
+        assertNull(state.away)
+        assertEquals(listOf(game.id), link.switches)
+        deck.select(stick.id)
+        inject(Reply.Switched("switch-2"))
+        assertEquals(stick.id, state.active)
+    }
+
+    @Test fun outgoingRejectionDismissesButRejectedReturnCanBeRetried() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-1"))
+        assertEquals(Problem.SWITCH, state.problem)
+        assertNull(state.away)
+        deck.select(game.id)
+        inject(away, Reply.Switched("switch-2"))
+        deck.returnToFireTV()
+        inject(Reply.Rejected("switch-3"))
+        assertEquals(game.id, state.away)
+        assertEquals(Problem.SWITCH, state.problem)
+        deck.returnToFireTV()
+        inject(home)
+        assertNull(state.away)
+        assertEquals(listOf(game.id, game.id, stick.id, stick.id), link.switches)
+    }
+
+    @Test fun timeoutPreservesBlindReturnAndSendFailureAllowsRetry() = runTest {
+        ready()
+        link.writable = false
+        deck.select(game.id)
+        assertNull(state.away)
+        assertEquals(Problem.SWITCH, state.problem)
+        link.writable = true
+        deck.select(game.id)
+        advanceTimeBy(8_001)
+        assertEquals(Problem.TIMEOUT, state.problem)
+        assertEquals(game.id, state.away)
+        deck.returnToFireTV()
+        inject(Reply.Switched("switch-3"))
+        assertNull(state.away)
+        assertNull(state.problem)
+    }
+
+    @Test fun offlineOkReconnectsAndQueuesExactlyOneReturn() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        val old = link
+        old.replies.close(IOException())
+        runCurrent()
+        assertEquals(Phase.OFFLINE, state.phase)
+        deck.returnToFireTV()
+        runCurrent()
+        assertTrue(old.closed)
+        assertEquals("saved", link.pairing!!.key)
+        inject(Reply.Registered(null), away, sources)
+        assertEquals(listOf(stick.id), link.switches)
+        inject(home)
+        assertNull(state.away)
+    }
+
+    @Test fun networkFailuresRetryWithBackoffAndStopAfterThreeRetries() = runTest {
+        ready()
+        repeat(4) {
+            link.replies.close(IOException())
+            runCurrent()
+            advanceTimeBy(10_000)
+        }
+        assertEquals(4, links.size)
+        assertEquals(Phase.OFFLINE, state.phase)
+        assertEquals(Problem.UNREACHABLE, state.problem)
+    }
+
+    @Test fun certificateChangeRequiresExplicitRepairAndNeverSendsPreviousKeyToNewIp() = runTest {
+        store.saved = Profile(address, Pairing("original", "old"), stick.id)
+        start()
+        assertEquals("old", link.pairing!!.key)
+        link.replies.close(SSLHandshakeException("changed"))
+        advanceTimeBy(20_000)
+        assertEquals(1, links.size)
+        assertEquals(Problem.CERTIFICATE, state.problem)
+        deck.connect(address, pairAgain = true)
+        runCurrent()
+        assertNull(link.pairing)
+        inject(registered, sources)
+        assertEquals(stick.id, state.home)
+        deck.connect("10.0.0.2")
+        runCurrent()
+        assertNull(link.pairing)
+        assertNull(state.home)
+    }
+
+    @Test fun failedPairingOrSourceListGivesActionableErrors() = runTest {
+        start()
+        deck.connect(address)
+        runCurrent()
+        inject(Reply.Rejected(WebOs.REGISTER))
+        assertEquals(Problem.PAIRING, state.problem)
+        deck.connect(address)
+        runCurrent()
+        inject(Reply.Registered(null))
+        assertEquals(Problem.PAIRING, state.problem)
+        deck.connect(address)
+        runCurrent()
+        inject(registered, Reply.Rejected(WebOs.INPUTS))
+        assertEquals(Problem.INPUTS, state.problem)
+        deck.connect(address)
+        runCurrent()
+        inject(registered)
+        advanceTimeBy(8_001)
+        assertEquals(Problem.INPUTS, state.problem)
+    }
+
+    @Test fun preferencesFilterSourcesAndForgetClearsAllState() = runTest {
+        ready()
+        deck.toggleDisconnected()
+        assertEquals(listOf(game, stick), state.visible)
+        inject(Reply.Foreground(av.appId))
+        assertEquals(3, state.visible.size)
+        deck.customize(game.id, Customization("  Bedroom  ", Device.SWITCH))
+        deck.customize("bogus", Customization("Unknown"))
+        assertEquals("Bedroom", state.title(game))
+        assertEquals(Device.SWITCH, state.icon(game))
+        deck.customize(game.id, Customization())
+        assertTrue(state.profile.custom.isEmpty())
+        assertEquals("PS5", state.title(game))
+        deck.forget()
+        runCurrent()
+        assertEquals(Profile(), store.saved)
+        assertEquals(Phase.SETUP, state.phase)
+        assertTrue(link.closed)
+    }
+
+    @Test fun brokenEncryptedStorageIsRecoverableAndNotSilentlyOverwritten() = runTest {
+        store.broken = true
+        start()
+        assertEquals(Problem.STORAGE, state.problem)
+        assertTrue(links.isEmpty())
+        deck.connect(address)
+        runCurrent()
+        inject(registered, home, sources)
+        assertEquals(Problem.STORAGE, state.problem)
+        assertEquals(Phase.READY, state.phase)
+    }
+}
