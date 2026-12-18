@@ -267,10 +267,15 @@ class Deck(
         screen = screen.copy(away = null, problem = null)
     }
 
-    fun forget() {
+    fun editConnection() {
         connection?.cancel()
         clearPending()
         returnRequested = false
+        screen = DeckState(screen.profile, Phase.SETUP)
+    }
+
+    fun forget() {
+        editConnection()
         screen = DeckState(phase = Phase.SETUP)
         saves.trySend(Profile())
     }

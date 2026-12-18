@@ -1,0 +1,160 @@
+package com.adamcsk1.sourcedeck.ui
+
+import android.view.KeyEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Text
+import com.adamcsk1.sourcedeck.control.*
+
+@Composable
+fun SplitScreen(
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    extra: @Composable ColumnScope.() -> Unit = {},
+    controls: @Composable ColumnScope.() -> Unit,
+) {
+    Row(
+        modifier.fillMaxSize().padding(horizontal = 60.dp, vertical = 30.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(64.dp),
+    ) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Brand()
+            Heading(title)
+            Caption(description)
+            extra()
+        }
+        Column(
+            Modifier.weight(1.05f).background(Color.White.copy(alpha = 0.045f), RoundedCornerShape(24.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(24.dp))
+                .verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp),
+        ) { controls() }
+    }
+}
+
+@Composable
+fun AddressScreen(state: DeckState, connect: (String) -> Unit) {
+    var ip by remember { mutableStateOf(state.profile.address) }
+    var error by remember { mutableStateOf(state.problem) }
+    fun type(key: Char) {
+        error = null
+        ip = editAddress(ip, key)
+    }
+    SplitScreen(
+        title = "Connect your LG TV",
+        description = "Enter the TV’s IP address. You’ll find it in the network settings on your LG TV. Both devices must be on the same local network.",
+        modifier = Modifier.onPreviewKeyEvent {
+            val event = it.nativeKeyEvent
+            val key = when (event.keyCode) {
+                in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> '0' + (event.keyCode - KeyEvent.KEYCODE_0)
+                KeyEvent.KEYCODE_PERIOD -> '.'
+                KeyEvent.KEYCODE_DEL -> '\b'
+                else -> return@onPreviewKeyEvent false
+            }
+            if (event.action == KeyEvent.ACTION_DOWN) type(key)
+            true
+        },
+        extra = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("TV IP ADDRESS", fontSize = 12.sp, letterSpacing = 1.5.sp, color = Mint)
+                Text(
+                    ip.ifEmpty { "192.168.1.20" }, color = if (ip.isEmpty()) Mist.copy(alpha = 0.55f) else Color.White,
+                    fontSize = 29.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.sp,
+                )
+                Box(Modifier.fillMaxWidth().height(2.dp).background(Mint.copy(alpha = 0.65f)))
+            }
+            error?.let { Caption(it.message(), Warning) }
+        },
+    ) {
+        listOf("123", "456", "789", ".0\b").forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                row.forEach { key ->
+                    val label = when (key) {
+                        '\b' -> "Delete"
+                        '.' -> "Dot"
+                        else -> key.toString()
+                    }
+                    Action(
+                        if (key == '\b') "Del" else key.toString(),
+                        Modifier.weight(1f).height(51.dp).initialFocus(key == '1')
+                            .semantics { contentDescription = label },
+                    ) { type(key) }
+                }
+            }
+        }
+        Action("Connect", Modifier.fillMaxWidth(), primary = true) {
+            if (isLocalAddress(ip)) connect(ip) else error = Problem.ADDRESS
+        }
+        Action("Clear address", Modifier.fillMaxWidth()) { ip = ""; error = null }
+    }
+}
+
+@Composable
+fun ConnectionScreen(state: DeckState, deck: Deck) {
+    if (state.phase == Phase.LOADING) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Brand() }
+        return
+    }
+    val offline = state.phase == Phase.OFFLINE
+    SplitScreen(
+        title = when (state.phase) {
+            Phase.PAIRING -> "Approve on your TV"
+            Phase.OFFLINE -> "Can’t connect"
+            else -> "Connecting…"
+        },
+        description = state.problem?.message()
+            ?: "Accept any connection request on your LG TV using the LG remote.",
+        extra = { Caption("LG webOS  ·  ${state.profile.address}", Mint) },
+    ) {
+        if (offline) {
+            Action("Try again", Modifier.fillMaxWidth().initialFocus()) { deck.connect(state.profile.address) }
+            Action("Pair again", Modifier.fillMaxWidth()) { deck.connect(state.profile.address, pairAgain = true) }
+        }
+        Action(if (offline) "Change TV address" else "Cancel", Modifier.fillMaxWidth().initialFocus(!offline)) {
+            deck.editConnection()
+        }
+        if (offline) Action("Forget TV", Modifier.fillMaxWidth()) { deck.forget() }
+    }
+}
+
+@Composable
+fun NoPorts(state: DeckState, deck: Deck) {
+    SplitScreen(
+        "No HDMI inputs",
+        "The TV didn’t report an HDMI port for Fire TV. Check the TV connection and refresh its external inputs.",
+    ) {
+        Action("Refresh sources", Modifier.fillMaxWidth().initialFocus()) { deck.connect(state.profile.address) }
+        Action("Change TV address", Modifier.fillMaxWidth(), onClick = deck::editConnection)
+    }
+}
+
+@Composable
+fun HomePicker(state: DeckState, choose: (String) -> Unit) {
+    SplitScreen(
+        "Where’s Fire TV?",
+        "Select the HDMI port your Fire TV is plugged into. SourceDeck will switch back to this port when you press OK.",
+    ) {
+        state.inputs.filter { it.hdmi }.forEachIndexed { index, input ->
+            Action(
+                input.port, Modifier.fillMaxWidth().initialFocus(if (state.home == null) index == 0 else input.id == state.home),
+                value = input.label.takeUnless { it.equals(input.port, true) }.orEmpty(),
+            ) { choose(input.id) }
+        }
+    }
+}
