@@ -10,7 +10,8 @@ sealed interface Reply {
     data class Sources(val inputs: List<Input>) : Reply
     data class Foreground(val appId: String?) : Reply
     data class Switched(val request: String) : Reply
-    data class Rejected(val request: String) : Reply
+    data class ScreenChanged(val request: String) : Reply
+    data class Rejected(val request: String, val missingService: Boolean = false) : Reply
 }
 
 object WebOs {
@@ -20,7 +21,7 @@ object WebOs {
 
     fun register(key: String?): String {
         val permissions = JSONArray(
-            listOf("READ_INPUT_DEVICE_LIST", "CONTROL_INPUT_TV", "READ_APP_STATUS", "READ_RUNNING_APPS"),
+            listOf("READ_INPUT_DEVICE_LIST", "CONTROL_INPUT_TV", "READ_APP_STATUS", "READ_RUNNING_APPS", "CONTROL_TV_SCREEN"),
         )
         val manifest = JSONObject().put("manifestVersion", 1)
             .put("appVersion", "1.0")
@@ -38,6 +39,12 @@ object WebOs {
 
     fun switch(request: String, inputId: String) =
         request(request, "tv/switchInput", payload = JSONObject().put("inputId", inputId))
+
+    fun screen(id: String, on: Boolean, legacy: Boolean): String {
+        val service = if (legacy) "com.webos.service.tv.power" else "com.webos.service.tvpower/power"
+        val method = if (on) "turnOnScreen" else "turnOffScreen"
+        return request(id, "$service/$method", payload = JSONObject().put("standbyMode", "active"))
+    }
 
     private fun request(
         id: String,
@@ -57,8 +64,12 @@ object WebOs {
         val id = message.optString("id")
         val type = message.optString("type")
         val payload = message.optJSONObject("payload")
+        // webOS 4.x can report this error even though the legacy panel command succeeded.
+        if (id.startsWith("screen-legacy-") && payload?.optString("errorCode") == "POWER_ERROR_0005") {
+            return Reply.ScreenChanged(id)
+        }
         if (type == "error" || payload?.optBoolean("returnValue", true) == false) {
-            return Reply.Rejected(id)
+            return Reply.Rejected(id, missingService = message.optString("error").startsWith("404 "))
         }
         if (type == "registered") return Reply.Registered(payload?.text("client-key"))
         if (type != "response" || payload == null) return null
@@ -67,9 +78,12 @@ object WebOs {
             INPUTS -> payload.optJSONArray("devices")?.let { Reply.Sources(decodeInputs(it)) }
                 ?: Reply.Rejected(id)
             FOREGROUND -> Reply.Foreground(payload.text("appId"))
-            else -> if (id.startsWith("switch-") && payload.optBoolean("returnValue")) {
-                Reply.Switched(id)
-            } else null
+            else -> when {
+                !payload.optBoolean("returnValue") -> null
+                id.startsWith("switch-") -> Reply.Switched(id)
+                id.startsWith("screen-") -> Reply.ScreenChanged(id)
+                else -> null
+            }
         }
     }
 

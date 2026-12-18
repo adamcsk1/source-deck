@@ -15,6 +15,8 @@ class WebOsTest {
         val permissions = payload.getJSONObject("manifest").getJSONArray("permissions").toString()
         assertTrue(permissions.contains("CONTROL_INPUT_TV"))
         assertTrue(permissions.contains("READ_INPUT_DEVICE_LIST"))
+        assertTrue(permissions.contains("CONTROL_TV_SCREEN"))
+        assertFalse(permissions.contains("CONTROL_POWER"))
         assertFalse(permissions.contains("READ_INSTALLED_APPS"))
         val reconnect = JSONObject(WebOs.register("saved"))
         assertEquals("saved", reconnect.getJSONObject("payload").getString("client-key"))
@@ -27,6 +29,30 @@ class WebOsTest {
         assertEquals("ssap://tv/switchInput", change.getString("uri"))
         assertEquals("switch-8", change.getString("id"))
         assertEquals("HDMI_3", change.getJSONObject("payload").getString("inputId"))
+    }
+
+    @Test fun panelCommandsKeepTvActiveAndNeverChangeTheSource() {
+        for (legacy in listOf(false, true)) {
+            val base = if (legacy) "ssap://com.webos.service.tv.power" else "ssap://com.webos.service.tvpower/power"
+            for (on in listOf(false, true)) {
+                val command = JSONObject(WebOs.screen("screen-1", on, legacy))
+                assertEquals("$base/${if (on) "turnOnScreen" else "turnOffScreen"}", command.getString("uri"))
+                assertEquals("active", command.getJSONObject("payload").getString("standbyMode"))
+                assertFalse(command.getJSONObject("payload").has("inputId"))
+            }
+        }
+    }
+
+    @Test fun panelRepliesDistinguishUnsupportedEndpointFromRefusedCommand() {
+        assertEquals(Reply.ScreenChanged("screen-1"), response("screen-1", """{"returnValue":true}"""))
+        assertEquals(
+            Reply.Rejected("screen-2", missingService = true),
+            WebOs.parse("""{"type":"error","id":"screen-2","error":"404 no such service or method"}"""),
+        )
+        val error = """{"returnValue":false,"errorCode":"POWER_ERROR_0005"}"""
+        assertEquals(Reply.Rejected("screen-1"), response("screen-1", error))
+        assertEquals(Reply.ScreenChanged("screen-legacy-3"), response("screen-legacy-3", error))
+        assertEquals(Reply.Rejected("screen-4"), WebOs.parse("""{"id":"screen-4","type":"error","error":"401 insufficient permissions"}"""))
     }
 
     @Test fun decodeExternalListPreservesNamesConnectivityAndOrder() {
