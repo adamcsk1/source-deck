@@ -19,8 +19,10 @@ jobs:
         include:
           - name: Android lint
             tasks: :app:lintDebug
-          - name: Unit tests, coverage and debug APK
-            tasks: :app:testDebugUnitTest :app:verifyUnitCoverage :app:assembleDebug
+          - name: Unit tests, coverage and APKs
+            tasks: :app:testDebugUnitTest :app:verifyUnitCoverage :app:assembleDebug :app:assembleRelease
+          - name: Android TV controls and Keystore
+            tv: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,4 +36,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Run ${{ matrix.name }}
+        if: ${{ !matrix.tv }}
         run: ./gradlew --no-daemon ${{ matrix.tasks }}
+
+      - name: Enable hardware acceleration for the runner
+        if: matrix.tv
+        run: sudo chown "$USER" /dev/kvm
+
+      - name: Run Android TV tests
+        if: matrix.tv
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 30
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest

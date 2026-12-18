@@ -30,7 +30,7 @@ SourceDeck lists external inputs reported by webOS, not installed apps. Use **Se
 - **Back** or **Cancel** dismisses the return dialog without sending another switch request. Switching back with the LG remote also dismisses it when webOS reports the change.
 - Choose **Screen Off** to blank the LG panel while keeping the TV, audio and current input active. Release **OK** and press it again to wake the panel. **Screen On** is the only button in this dialog. If your TV denies screen control after an upgrade, select **Settings > Pair again**.
 
-One-press return depends on Fire OS keeping the app active and delivering remote input while another HDMI input is visible. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. Test this on your hardware after leaving another input active for a few minutes.
+One-press return depends on Fire OS keeping the app active and delivering remote input while another HDMI input is visible. When Android restores the task, SourceDeck restores the recovery button for the same paired TV and waits for a new OK press. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. Test this on your hardware after leaving another input active for a few minutes.
 
 SourceDeck encrypts the saved connection and cards with an Android Keystore key. **Pair again** renews permissions without changing the trusted certificate. If the certificate changes, use **Review certificate** and repeat the independent check. Pairing a different TV replaces the saved profile only after input discovery succeeds. **Forget TV** clears the local profile after confirmation. A failed deletion can be retried.
 
@@ -50,11 +50,14 @@ With no signing variables set, the optimized release build produces `app/build/o
 
 The version name defaults to `1.0.0`. Override it with `-PappVersionName=1.2.3` or `VERSION_NAME` (the Gradle property wins). The version code is the UTC build hour in `yyMMddHH` format. Builds in the same UTC hour share a version code.
 
-GitHub Actions runs lint, unit tests and the debug build on pushes, pull requests and manual runs. JaCoCo requires at least 95% line coverage across the controller, webOS protocol, WebSocket transport and profile encryption. The Android UI and Keystore integration require device or emulator checks. The local reports are:
+GitHub Actions runs lint, unit tests, both APK builds and Android TV instrumentation tests on pushes, pull requests and manual runs. JaCoCo requires at least 95% line coverage across the controller, webOS protocol, WebSocket transport and profile encryption.
+
+To run the remote and Android Keystore tests locally, start a disposable Android TV emulator and run `.\gradlew.bat :app:connectedDebugAndroidTest` with only that emulator connected. The tests use a simulated TV and an isolated encrypted profile. The local reports are:
 
 - `app/build/reports/lint-results-debug.html`
 - `app/build/reports/tests/testDebugUnitTest/index.html`
 - `app/build/reports/jacoco/unitCoverage/html/index.html`
+- `app/build/reports/androidTests/connected/debug/index.html`
 
 ## Artwork
 

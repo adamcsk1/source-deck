@@ -3,6 +3,8 @@ package com.adamcsk1.sourcedeck.data
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.byteArrayPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
@@ -17,11 +19,11 @@ import javax.crypto.SecretKey
 
 private val Context.settings by preferencesDataStore("sourcedeck")
 
-class LocalProfile(context: Context) : ProfileStore {
-    private val store = context.applicationContext.settings
+class LocalProfile internal constructor(private val store: DataStore<Preferences>, alias: String) : ProfileStore {
+    constructor(context: Context) : this(context.applicationContext.settings, "sourcedeck.tv")
+
     private val profileKey = byteArrayPreferencesKey("tv")
     private val cipher by lazy {
-        val alias = "sourcedeck.tv"
         val provider = "AndroidKeyStore"
         val keys = KeyStore.getInstance(provider).apply { load(null) }
         val key = keys.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", provider).run {

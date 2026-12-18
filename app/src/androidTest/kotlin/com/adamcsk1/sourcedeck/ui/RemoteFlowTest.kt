@@ -1,0 +1,149 @@
+package com.adamcsk1.sourcedeck.ui
+
+import android.view.KeyEvent.*
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.tv.material3.MaterialTheme
+import com.adamcsk1.sourcedeck.control.*
+import kotlinx.coroutines.channels.Channel
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import javax.net.ssl.SSLHandshakeException
+
+class RemoteFlowTest {
+    @get:Rule val ui = createComposeRule()
+
+    private val ports = listOf(
+        Input("HDMI_1", "Console", "console", true),
+        Input("HDMI_2", "Stick", "stick", true),
+    )
+    private val commands = mutableListOf<String>()
+    private lateinit var deck: Deck
+    private lateinit var tv: SimulatedTv
+    private var rejectWake = false
+    private var inputs = ports
+    private val store = object : ProfileStore {
+        var saved = Profile("10.0.0.1", Pairing("fixture", "paired"), "HDMI_2")
+        override suspend fun load() = saved
+        override suspend fun save(profile: Profile) { saved = profile }
+    }
+
+    private inner class SimulatedTv(pin: String?) : TvLink {
+        override val replies = Channel<Reply>(Channel.UNLIMITED)
+        init {
+            replies.trySend(if (pin == null) Reply.Certificate("a".repeat(64)) else Reply.Registered("paired"))
+        }
+
+        override fun send(message: String): Boolean {
+            val packet = JSONObject(message)
+            val id = packet.getString("id")
+            val method = packet.getString("uri").substringAfterLast('/')
+            val response = when (method) {
+                "getForegroundAppInfo" -> Reply.Foreground("stick")
+                "getExternalInputList" -> Reply.Sources(inputs)
+                "switchInput" -> {
+                    commands.add(packet.getJSONObject("payload").getString("inputId"))
+                    Reply.Switched(id)
+                }
+                "turnOffScreen", "turnOnScreen" -> {
+                    commands.add(method)
+                    if (method == "turnOnScreen" && rejectWake) Reply.Rejected(id) else Reply.ScreenChanged(id)
+                }
+                else -> error("Unexpected method: $method")
+            }
+            return replies.trySend(response).isSuccess
+        }
+
+        override fun close() { replies.close() }
+    }
+
+    private fun launch() {
+        ui.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                Deck(scope, store) { _, pin, _ -> SimulatedTv(pin).also { tv = it } }.also { deck = it }
+            }
+            MaterialTheme { SourceDeck(controller) }
+        }
+        ui.onNodeWithText("Console").assertIsFocused()
+    }
+
+    private fun press(vararg codes: Int) {
+        for (code in codes) {
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(code)
+            ui.waitForIdle()
+        }
+    }
+
+    @Test fun failedWakeKeepsOnlyScreenOnFocusedEvenAfterBack() {
+        launch()
+        press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT)
+        ui.onNodeWithText("Screen Off").assertIsFocused()
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Screen On").assertIsFocused()
+        ui.onNodeWithText("Cancel").assertDoesNotExist()
+        ui.onNodeWithText("Return to Fire TV").assertDoesNotExist()
+        ui.runOnIdle { rejectWake = true }
+        press(KEYCODE_DPAD_CENTER, KEYCODE_BACK)
+        ui.onNodeWithText("Screen On").assertIsFocused()
+        ui.runOnIdle { rejectWake = false }
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Screen Off").assertIsFocused()
+        assertEquals(listOf("turnOffScreen", "turnOnScreen", "turnOnScreen"), commands)
+    }
+
+    @Test fun freshOkReturnsAndBackDismissesWithoutAnExtraSwitch() {
+        launch()
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Return to Fire TV").assertIsFocused()
+        assertEquals(listOf("HDMI_1"), commands)
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Console").assertIsFocused()
+        press(KEYCODE_DPAD_CENTER, KEYCODE_BACK)
+        ui.onNodeWithText("Return to Fire TV").assertDoesNotExist()
+        assertEquals(listOf("HDMI_1", "HDMI_2", "HDMI_1"), commands)
+    }
+
+    @Test fun settingsReconnectWithEmptyInputsShowsRefresh() {
+        launch()
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Fire TV input").assertIsFocused()
+        ui.runOnIdle {
+            tv.close()
+            inputs = emptyList()
+            deck.connect(store.saved.address)
+        }
+        ui.onNodeWithText("Refresh sources").assertIsFocused()
+        ui.onNodeWithText("No HDMI inputs").assertExists()
+    }
+
+    @Test fun offlineForgetDefaultsToCancelAndPreservesSavedPairingOnBack() {
+        launch()
+        ui.runOnIdle { tv.replies.close(SSLHandshakeException("changed")) }
+        ui.onNodeWithText("Try again").assertIsFocused()
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Forget this TV?").assertExists()
+        ui.onNodeWithText("Cancel").assertIsFocused()
+        press(KEYCODE_BACK)
+        ui.onNodeWithText("Try again").assertIsFocused()
+        assertEquals("fixture", store.saved.pairing?.fingerprint)
+    }
+
+    @Test fun certificateChangeRequiresDeliberateFingerprintConfirmation() {
+        launch()
+        ui.runOnIdle { tv.replies.close(SSLHandshakeException("changed")) }
+        ui.onNodeWithText("Try again").assertIsFocused()
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Cancel").assertIsFocused()
+        assertEquals("fixture", store.saved.pairing?.fingerprint)
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Console").assertIsFocused()
+        assertEquals("a".repeat(64), store.saved.pairing?.fingerprint)
+    }
+}
