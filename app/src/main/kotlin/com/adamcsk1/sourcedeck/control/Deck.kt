@@ -73,6 +73,7 @@ data class DeckState(
     val storageFailure: StorageFailure? = null,
     internal val stored: Profile = Profile(),
     val savingRecovery: Boolean = false,
+    internal val wakeProtected: Boolean = false,
     val address: String = profile.address,
     val certificate: String? = null,
 ) {
@@ -82,7 +83,7 @@ data class DeckState(
     internal val changingRecovery get() = savingRecovery || phase == Phase.FORGETTING
     val recoveryStored get() = stored.pairing != null && !savingRecovery && profile.sameRecovery(stored)
     val savedAddress get() = stored.address.ifEmpty { null }
-    val canForget get() = !hasDialog && recoveryStored && address == savedAddress
+    val canForget get() = !wakeProtected && !hasDialog && recoveryStored && address == savedAddress
     val home = profile.home?.takeIf { id -> inputs.any { it.id == id && it.hdmi } }
     val visible = inputs.filter {
         profile.showDisconnected || it.connected != false || it.id == home || it.id == active
@@ -111,7 +112,16 @@ class Deck(
             if (value.recovery != mutable.value.recovery) {
                 savedRecovery.value = value.recovery?.let { SavedRecovery.capture(value.profile, it) }
             }
+            val wasWaking = mutable.value.wakeDialog
             mutable.value = value
+            if (scope.isActive && (value.wakeDialog || wasWaking)) {
+                val panel = when {
+                    !value.wakeDialog -> null
+                    pending?.operation == Operation.ScreenOff -> ProfileStore.Panel.TURNING_OFF
+                    else -> ProfileStore.Panel.NEEDS_WAKE
+                }
+                storage.setPanel(panel)
+            }
         }
 
     private val storage = store.Session()
@@ -131,6 +141,11 @@ class Deck(
 
     init {
         scope.launch {
+            storage.watchPanel { needsWake ->
+                if (screen.wakeProtected != needsWake) screen = screen.copy(wakeProtected = needsWake)
+            }
+        }.invokeOnCompletion { storage.setPanel(null) }
+        scope.launch {
             storage.watch {
                 // load() reads the latest revision under the writer lock before validating task recovery.
                 if (screen.phase == Phase.LOADING) return@watch
@@ -148,8 +163,11 @@ class Deck(
                 val deleting = profile.address.isEmpty()
                 if (!deleting && profile != screen.profile) continue
                 val failure = try {
-                    if (!storage.save(profile)) continue
-                    null
+                    when {
+                        storage.save(profile) -> null
+                        deleting && storage.current -> StorageFailure.DELETE
+                        else -> continue
+                    }
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
                     if (deleting) StorageFailure.DELETE else StorageFailure.SAVE
@@ -199,13 +217,13 @@ class Deck(
                 storage.load()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                screen = DeckState(phase = Phase.OFFLINE, storageFailure = StorageFailure.LOAD)
+                screen = DeckState(phase = Phase.OFFLINE, storageFailure = StorageFailure.LOAD, wakeProtected = storage.wakeRequired)
                 return@launch
             }
             val recovery = savedRecovery.value?.restore(saved)
             if (recovery == null) savedRecovery.value = null
             legacyPanel = (recovery as? Recovery.Wake)?.legacy == true
-            screen = DeckState(saved, Phase.SETUP, recovery = recovery, stored = saved)
+            screen = DeckState(saved, Phase.SETUP, recovery = recovery, stored = saved, wakeProtected = storage.wakeRequired)
             if (saved.address.isNotEmpty()) connect(saved.address)
         }
     }
@@ -480,7 +498,6 @@ class Deck(
         if (!storage.canDepart) return
         if (screen.phase != Phase.READY || screen.home == null || !screen.recoveryStored || screen.hasDialog || pending != null) return
         wakeFailures = 0
-        screen = screen.copy(recovery = Recovery.Wake(legacyPanel))
         send(Pending(Operation.ScreenOff))
     }
 
@@ -503,7 +520,6 @@ class Deck(
     private fun send(command: Pending) {
         clearPending()
         if (!ensureCurrentProfile()) return
-        screen = screen.copy(problem = null)
         val operation = command.operation
         val prefix = when (operation) {
             is Operation.Switch, is Operation.Return -> "switch-"
@@ -517,6 +533,10 @@ class Deck(
         }
         val attempt = command.copy(request = request, timedOut = false)
         pending = attempt
+        screen = screen.copy(
+            problem = null,
+            recovery = if (operation == Operation.ScreenOff) Recovery.Wake(legacyPanel) else screen.recovery,
+        )
         if (link?.send(message) != true) {
             // A refused enqueue is a dead link, not a TV rejection. Reuse the bounded reconnect loop.
             if (attempt.restoring) link?.close() else reject(Reply.Rejected(request), sent = false)
@@ -610,7 +630,7 @@ class Deck(
     }
 
     fun forget(expectedAddress: String? = screen.savedAddress) {
-        if (!storage.current) return
+        if (!storage.current || storage.wakeRequired) return
         if (screen.phase == Phase.FORGETTING || screen.hasDialog || expectedAddress != screen.savedAddress) return
         if (!screen.canForget && screen.storageFailure !in listOf(StorageFailure.LOAD, StorageFailure.DELETE)) return
         savedRecovery.value = null

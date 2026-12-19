@@ -3,6 +3,8 @@ package com.adamcsk1.sourcedeck.control
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -26,12 +28,14 @@ data class Profile(
 
 abstract class ProfileStore(private val file: Access = Access()) {
     internal class Revision(val profile: Profile)
+    internal enum class Panel { TURNING_OFF, NEEDS_WAKE }
 
     // All handles to the same single-process DataStore share this lock and revision.
     class Access {
         internal val lock = Mutex()
         internal val revision = MutableStateFlow<Revision?>(null)
         internal val changingRecovery = ConcurrentHashMap.newKeySet<Session>()
+        internal val panels = MutableStateFlow<Map<Session, Panel>>(emptyMap())
     }
 
     protected abstract suspend fun read(): Profile
@@ -41,6 +45,21 @@ abstract class ProfileStore(private val file: Access = Access()) {
         private var loaded = file.revision.value
         val current get() = loaded === file.revision.value
         val canDepart get() = file.changingRecovery.isEmpty() && current
+        val wakeRequired get() = Panel.NEEDS_WAKE in file.panels.value.values
+
+        internal fun setPanel(panel: Panel?) {
+            file.panels.update { owners ->
+                when {
+                    owners[this] == panel -> owners
+                    panel == null -> owners - this
+                    else -> owners + (this to panel)
+                }
+            }
+        }
+
+        suspend fun watchPanel(changed: (Boolean) -> Unit) {
+            file.panels.collect { changed(Panel.NEEDS_WAKE in it.values) }
+        }
 
         // Reserve before queuing a write, including time spent waiting for an earlier card save.
         fun setChangingRecovery(changing: Boolean) {
@@ -66,8 +85,15 @@ abstract class ProfileStore(private val file: Access = Access()) {
         suspend fun save(profile: Profile): Boolean {
             // A card refresh while waiting for the lock cannot authorize an older edit.
             val expected = loaded
+            val deleting = profile.address.isEmpty()
+            // Wait for Screen Off outside the disk lock. A timeout protects the pairing like success.
+            if (deleting) {
+                val owners = file.panels.first { it.isEmpty() || Panel.NEEDS_WAKE in it.values }
+                if (owners.isNotEmpty()) return false
+            }
             return file.lock.withLock {
                 if (expected !== file.revision.value) return false
+                if (deleting && file.panels.value.isNotEmpty()) return false
                 // Activity teardown must not interrupt revision publication after a disk commit.
                 withContext(NonCancellable) {
                     write(profile)

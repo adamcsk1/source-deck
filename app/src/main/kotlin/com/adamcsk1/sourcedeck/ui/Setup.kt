@@ -219,7 +219,7 @@ fun NoPorts(state: DeckState, deck: Deck) {
         return
     }
     var confirming by remember(state.savedAddress) { mutableStateOf(false) }
-    if (confirming && state.canForget) return ForgetConfirmation(state, deck) { confirming = false }
+    if (confirming && (state.canForget || state.wakeProtected)) return ForgetConfirmation(state, deck) { confirming = false }
     val failed = state.discovery == Discovery.FAILED
     SplitScreen(
         if (failed) "Can’t refresh sources" else "No HDMI inputs",

@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.tv.material3.MaterialTheme
 import com.adamcsk1.sourcedeck.control.*
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -203,6 +205,30 @@ class RemoteFlowTest {
         press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Connect your LG TV").assertExists()
         assertEquals(Profile(), store.saved)
+    }
+
+    @Test fun activeWakeProtectsAnAlreadyOpenForgetConfirmation() {
+        inputs = emptyList()
+        launch("Refresh sources")
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Cancel").assertIsFocused()
+        val scope = MainScope()
+        try {
+            val other = ui.runOnIdle {
+                inputs = ports
+                Deck(scope, store, SystemClock::elapsedRealtime) { _, pin, _ -> SimulatedTv(pin) }
+            }
+            ui.runOnIdle { other.turnScreenOff() }
+            ui.onNodeWithText("Wake the TV first").assertExists()
+            ui.onNodeWithText("Forget TV").assertDoesNotExist()
+            ui.onNodeWithText("Cancel").assertIsFocused()
+            ui.runOnIdle { other.turnScreenOn() }
+            ui.onNodeWithText("Forget TV").assertExists()
+            ui.onNodeWithText("Cancel").assertIsFocused()
+            assertNotNull(store.saved.pairing)
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test fun recoveryWithRejectedDiscoveryOffersRefreshInsteadOfStaleCards() {

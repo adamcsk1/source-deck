@@ -88,6 +88,11 @@ fun Settings(state: DeckState, deck: Deck, close: () -> Unit) {
 @Composable
 fun ForgetConfirmation(state: DeckState, deck: Deck, failed: Boolean = false, cancel: () -> Unit) {
     BackHandler { cancel() }
+    if (state.wakeProtected) {
+        return SplitScreen("Wake the TV first", "Use Screen On in the other SourceDeck window before removing this pairing.") {
+            Action("Cancel", Modifier.fillMaxWidth().initialFocus(), onClick = cancel)
+        }
+    }
     SplitScreen(
         "Forget this TV?",
         if (failed) "The saved profile could not be removed. Your pairing may still be on this Fire TV."

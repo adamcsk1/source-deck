@@ -1506,6 +1506,49 @@ class DeckTest {
         assertEquals(Profile(), store.saved)
     }
 
+    @Test fun confirmedScreenOffBlocksForgetInAnotherTaskUntilWakeSucceeds() = runTest {
+        ready()
+        val other = deck
+        val task = MutableStateFlow<SavedRecovery?>(null)
+        start(task)
+        inject(registered, home, sources)
+        deck.turnScreenOff()
+        inject(Reply.ScreenChanged("screen-1"))
+        other.forget(address)
+        runCurrent()
+        assertFalse(other.state.value.canForget)
+        assertNotNull(store.saved.pairing)
+        assertEquals(Recovery.Wake(false), task.value?.restore(store.saved))
+        deck.turnScreenOn()
+        inject(Reply.Rejected("screen-2"))
+        assertFalse(other.state.value.canForget)
+        deck.turnScreenOn()
+        inject(Reply.ScreenChanged("screen-3"))
+        assertTrue(other.state.value.canForget)
+        other.forget(address)
+        runCurrent()
+        assertEquals(Profile(), store.saved)
+    }
+
+    @Test fun forgetRacingUnconfirmedScreenOffCannotDeleteAfterTimeoutOrLaterWake() = runTest {
+        ready()
+        val other = deck
+        start(MutableStateFlow(null))
+        inject(registered, home, sources)
+        deck.turnScreenOff()
+        other.forget(address)
+        runCurrent()
+        assertEquals(Phase.FORGETTING, other.state.value.phase)
+        advanceTimeBy(8_001)
+        assertTrue(state.wakeDialog)
+        assertNotNull(store.saved.pairing)
+        assertEquals(StorageFailure.DELETE, other.state.value.storageFailure)
+        deck.turnScreenOn()
+        inject(Reply.ScreenChanged("screen-2"))
+        assertNotNull(store.saved.pairing)
+        assertFalse(state.wakeDialog)
+    }
+
     @Test fun originalAddressAfterFailedReplacementReloadsItsPinAndCards() = runTest {
         ready()
         deck.customize(game.id, Customization("Original"))
