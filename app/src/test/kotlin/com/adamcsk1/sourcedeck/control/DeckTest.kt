@@ -2067,6 +2067,50 @@ class DeckTest {
         assertTrue(link.switches.isEmpty())
     }
 
+    @Test fun overlaysCannotEvictFreshHomeWhenMissingFromPartialList() = runTest {
+        reconnectWithCachedHome()
+        deck.returnToFireTV()
+        inject(Reply.Sources(listOf(game, av)), home)
+        repeat(64) { inject(Reply.Foreground("overlay.$it")) }
+        inject(Reply.Foreground(av.appId))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        inject(sources)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun restoredGuardKeepsHomeThroughOverlaysAndLateSuccess() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Sources(emptyList()))
+        val task = recreateTask()
+        inject(registered)
+        deck.returnToFireTV()
+        inject(home)
+        repeat(100) { inject(Reply.Foreground("overlay.$it")) }
+        inject(Reply.Foreground(av.appId), Reply.Switched("switch-1"), sources)
+        assertEquals(av.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(task.value)
+    }
+
+    @Test fun overlaysCannotEraseCachedDepartureAndHomeBeforeCorrection() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Switched("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, Reply.Foreground("settings"), away, Reply.Sources(emptyList()))
+        deck.returnToFireTV()
+        inject(home)
+        repeat(65) { inject(Reply.Foreground("overlay.$it")) }
+        inject(Reply.Foreground(av.appId), sources)
+        assertEquals(av.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+    }
+
     @Test fun overlayFloodCannotEraseTimelyDepartureAfterRejection() = runTest {
         reconnectAfterRejection()
         inject(Reply.Foreground(av.appId), away)

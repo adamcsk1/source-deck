@@ -536,6 +536,8 @@ class Deck(
         screen = screen.copy(recovery = provisional, problem = null)
     }
 
+    private fun ForegroundReport.guardInput() = cachedInput ?: replayGuardInputs.foreground(appId)?.id
+
     private fun guardReturnReplay(refreshed: List<Input>? = null) {
         val attempt = pending ?: return
         val operation = attempt.operation as? Operation.Return ?: return
@@ -544,8 +546,7 @@ class Deck(
         var departed = (rejectedSwitch?.action ?: returnBeforeFallback ?: screen.recovery as? Recovery.Return)?.departed == true
         var home = false
         for (report in foregroundReports) {
-            val input = refreshed?.foreground(report.appId)?.id ?: report.cachedInput
-                ?: replayGuardInputs.foreground(report.appId)?.id ?: continue
+            val input = refreshed?.foreground(report.appId)?.id ?: report.guardInput() ?: continue
             if (input != operation.home) {
                 if (home) {
                     pending = attempt.copy(manualChange = true)
@@ -570,14 +571,14 @@ class Deck(
             // Only reports inside the original window can prove a remapped departure.
             val deadline = rejectedSwitch?.expiresAt
             val overlay = reports.indexOfFirst {
-                it !== reports.first() && it.cachedInput == null && (deadline == null || it.receivedAt >= deadline)
+                it !== reports.first() && it.guardInput() == null && (deadline == null || it.receivedAt >= deadline)
             }
-            if (overlay < 0 && deadline != null && report.receivedAt >= deadline && report.cachedInput == null) return
+            if (overlay < 0 && deadline != null && report.receivedAt >= deadline && report.guardInput() == null) return
             val departure = reports.firstOrNull {
-                if (deadline != null) it.cachedInput == action.away
-                else it.cachedInput != null && it.cachedInput != action.home
+                val input = it.guardInput()
+                if (deadline != null) input == action.away else input != null && input != action.home
             }
-            val home = reports.lastOrNull { it.cachedInput == action.home }
+            val home = reports.lastOrNull { it.guardInput() == action.home }
             val discard = if (overlay >= 0) overlay else reports.indexOfLast { it !== departure && it !== home }
             reports.removeAt(discard)
         }
