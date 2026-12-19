@@ -9,8 +9,11 @@ import kotlinx.coroutines.test.*
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
+import java.io.ObjectInputStream
+import java.io.ObjectOutputStream
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.security.cert.CertificateException
@@ -635,6 +638,133 @@ class DeckTest {
         assertNull(recovery.value)
     }
 
+    private fun TestScope.recreateTask(saved: SavedRecovery? = recovery.value): MutableStateFlow<SavedRecovery?> {
+        val bytes = ByteArrayOutputStream()
+        ObjectOutputStream(bytes).use { it.writeObject(saved) }
+        val snapshot = ObjectInputStream(bytes.toByteArray().inputStream()).use { it.readObject() as SavedRecovery? }
+        return MutableStateFlow(snapshot).also { start(it) }
+    }
+
+    @Test fun restoredCachedDismissalWaitsForRemapAndFreshOk() = runTest {
+        reconnectWithCachedHome()
+        advanceTimeBy(8_001)
+        assertFalse(state.hasDialog)
+        val task = recreateTask()
+        inject(registered, home)
+        assertFalse(state.hasDialog)
+        inject(remapped)
+        assertEquals(game.id, state.active)
+        assertEquals(Recovery.Return(game.id, stick.id, true), task.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+        inject(Reply.Switched("switch-1"))
+        assertNull(task.value)
+    }
+
+    @Test fun restoredCachedDepartureIsNotProofOfReturnOnRemap() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away, Reply.Rejected(WebOs.INPUTS))
+        val task = recreateTask()
+        inject(registered, away, remapped)
+        assertEquals(stick.id, state.active)
+        assertEquals(Recovery.Return(game.id, stick.id), task.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun restoredDepartureRecognizesHomeIfDiscoveryFailsAgain() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away, Reply.Rejected(WebOs.INPUTS))
+        deck.returnToFireTV()
+        val task = recreateTask()
+        inject(registered, home)
+        assertTrue(state.hasDialog)
+        assertTrue(link.switches.isEmpty())
+        inject(Reply.Rejected(WebOs.INPUTS))
+        assertFalse(state.hasDialog)
+        assertTrue(state.inputs.isEmpty())
+        inject(sources)
+        assertNull(task.value)
+    }
+
+    @Test fun restoredVerifiedDepartureCanUseCachedHomeAfterTimeout() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        val task = recreateTask()
+        inject(registered, home)
+        assertTrue(state.hasDialog)
+        advanceTimeBy(8_001)
+        assertFalse(state.hasDialog)
+        inject(remapped)
+        assertEquals(game.id, state.away)
+        deck.cancelReturn()
+        assertNull(task.value)
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun restoredRejectionCanRecognizeFirstReportOnlyWithinOriginalWindow() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-1"))
+        val rejection = recovery.value
+        advanceTimeBy(1_999)
+        val timely = recreateTask(rejection)
+        inject(registered, away, sources)
+        assertEquals(Recovery.Return(game.id, stick.id, true), timely.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+        advanceTimeBy(1)
+        val expired = recreateTask(rejection)
+        inject(registered, away, sources)
+        assertFalse(state.hasDialog)
+        assertNull(expired.value)
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun restoredProvisionalRejectionCanStillBeDisproved() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        assertTrue(state.hasDialog)
+        val task = recreateTask()
+        advanceTimeBy(2_000)
+        inject(registered, away, remapped)
+        assertFalse(state.hasDialog)
+        assertNull(task.value)
+        deck.returnToFireTV()
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun restoredTimelyDepartureCanBeVerifiedWithoutAnotherForeground() = runTest {
+        reconnectAfterRejection()
+        inject(home)
+        advanceTimeBy(8_001)
+        val task = recreateTask()
+        inject(registered, remapped)
+        assertEquals(Recovery.Return(game.id, stick.id, true), task.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun hiddenReturnCannotTransferToAnotherPortOrCertificate() = runTest {
+        reconnectWithCachedHome()
+        advanceTimeBy(8_001)
+        val original = store.saved
+        assertNotNull(recovery.value)
+        for (replacement in listOf(original.copy(home = game.id), original.copy(pairing = Pairing("other", "saved")))) {
+            store.saved = replacement
+            val task = recreateTask()
+            inject(registered, home, remapped)
+            assertNull(task.value)
+            assertFalse(state.hasDialog)
+            assertTrue(link.switches.isEmpty())
+        }
+    }
+
     @Test fun pendingCardCommitCannotEraseRecoveryDuringTaskLoad() = runTest {
         ready()
         val wake = Recovery.Wake(true)
@@ -833,7 +963,7 @@ class DeckTest {
         assertTrue(state.hasDialog)
         inject(remapped)
         assertEquals(stick.id, state.active)
-        assertNull(recovery.value)
+        assertNull(recovery.value!!.restore(store.saved))
         deck.returnToFireTV()
         assertTrue(link.switches.isEmpty())
         inject(home)
@@ -878,11 +1008,13 @@ class DeckTest {
         advanceTimeBy(2_000)
         inject(home)
         assertFalse(state.hasDialog)
-        assertNull(recovery.value)
+        assertNull(recovery.value!!.restore(store.saved))
         assertEquals(Discovery.FAILED, state.discovery)
         assertTrue(state.inputs.isEmpty())
         deck.returnToFireTV()
         assertTrue(link.switches.isEmpty())
+        inject(sources)
+        assertNull(recovery.value)
     }
 
     @Test fun manualReturnRequiresDepartureAndSurvivesTwoMissingPortLists() = runTest {
@@ -1106,9 +1238,11 @@ class DeckTest {
         inject(registered, away, home, Reply.Foreground("com.webos.app.settings"), Reply.Rejected(WebOs.INPUTS))
         assertNull(state.active)
         assertFalse(state.hasDialog)
-        assertNull(recovery.value)
+        assertNull(recovery.value!!.restore(store.saved))
         deck.returnToFireTV()
         assertTrue(link.switches.isEmpty())
+        inject(sources)
+        assertNull(recovery.value)
     }
 
     @Test fun overlayFloodCannotReopenManualReturnAfterDiscoveryFailure() = runTest {

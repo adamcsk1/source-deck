@@ -65,8 +65,6 @@ private data class RejectedSwitch(val action: Recovery.Return, val expiresAt: Lo
         action.takeIf { receivedAt < expiresAt && input == it.away && home == it.home }
 }
 
-private data class ForegroundReport(val appId: String, val receivedAt: Long, val cachedInput: String?)
-
 data class DeckState(
     val profile: Profile = Profile(),
     val phase: Phase = Phase.LOADING,
@@ -117,9 +115,7 @@ class Deck(
             if (value.changingRecovery != mutable.value.changingRecovery) {
                 storage.setChangingRecovery(value.changingRecovery)
             }
-            if (value.recovery != mutable.value.recovery) {
-                savedRecovery.value = value.recovery?.let { SavedRecovery.capture(value.profile, it) }
-            }
+            if (value.recovery != mutable.value.recovery || value.knownInputs != mutable.value.knownInputs) saveRecovery(value)
             val wasWaking = mutable.value.wakeDialog
             mutable.value = value
             if (scope.isActive && (value.wakeDialog || wasWaking)) {
@@ -198,10 +194,23 @@ class Deck(
         load()
     }
 
+    private fun activeRejection(at: Long) = rejectedSwitch?.takeIf { rejected ->
+        at < rejected.expiresAt || foregroundReports.any { it.receivedAt < rejected.expiresAt }
+    }
+
     private fun trackedRecovery(at: Long = nowMillis()) =
-        screen.recovery ?: returnBeforeFallback ?: rejectedSwitch?.takeIf { rejected ->
-            at < rejected.expiresAt || foregroundReports.any { it.receivedAt < rejected.expiresAt }
-        }?.action
+        screen.recovery ?: returnBeforeFallback ?: activeRejection(at)?.action
+
+    private fun saveRecovery(value: DeckState = screen) {
+        // A cached mapping can hide Return before the TV supplies the authoritative list.
+        val rejected = activeRejection(nowMillis())
+        val original = rejected?.action ?: returnBeforeFallback ?: value.recovery as? Recovery.Return
+        val evidence = original?.let {
+            val inputApps = value.knownInputs.associate { input -> input.id to input.appId }
+            ReturnEvidence(it, rejected?.expiresAt, foregroundReports.toList(), inputApps)
+        }
+        savedRecovery.value = SavedRecovery.capture(value.profile, value.recovery, evidence)
+    }
 
     // Registration or a fresh OK can run before the profile observer sees a committed edit.
     private fun ensureCurrentProfile(): Boolean {
@@ -236,10 +245,19 @@ class Deck(
                 screen = DeckState(phase = Phase.OFFLINE, storageFailure = StorageFailure.LOAD, wakeProtected = storage.wakeRequired)
                 return@launch
             }
-            val recovery = savedRecovery.value?.restore(saved)
-            if (recovery == null) savedRecovery.value = null
+            val task = savedRecovery.value?.forProfile(saved)
+            if (task == null) savedRecovery.value = null
+            task?.evidence?.let {
+                foregroundReports.addAll(it.reports)
+                if (it.rejectedUntil != null) rejectedSwitch = RejectedSwitch(it.original, it.rejectedUntil)
+                else if (it.reports.isNotEmpty()) returnBeforeFallback = it.original
+            }
+            val recovery = task?.action
             legacyPanel = (recovery as? Recovery.Wake)?.legacy == true
-            screen = DeckState(saved, Phase.SETUP, recovery = recovery, stored = saved, wakeProtected = storage.wakeRequired)
+            screen = DeckState(
+                saved, Phase.SETUP, knownInputs = task?.evidence?.cachedInputs.orEmpty(),
+                recovery = recovery, stored = saved, wakeProtected = storage.wakeRequired,
+            )
             if (saved.address.isNotEmpty()) connect(saved.address)
         }
     }
@@ -495,6 +513,7 @@ class Deck(
             reports.removeAt(reports.indexOfFirst { it !== departure && it !== home && it !== reports.first() })
         }
         reports += report
+        if (screen.discovery != Discovery.CURRENT) saveRecovery()
     }
 
     private fun resolveReturn() {
@@ -515,9 +534,9 @@ class Deck(
             }
         }
         if (current) {
-            clearReports()
             if (action != null) rejectedSwitch = null
             else if (pending?.operation is Operation.Return) clearCommand()
+            clearReports()
         }
         val reinstated = rejected != null && action != null && !screen.hasDialog
         screen = screen.copy(recovery = action, problem = if (reinstated) null else screen.problem)
@@ -685,6 +704,7 @@ class Deck(
 
     private fun clearPending() {
         clearCommand()
+        if (rejectedSwitch == null && foregroundReports.isEmpty()) return
         rejectedSwitch = null
         clearReports()
     }
@@ -692,6 +712,8 @@ class Deck(
     private fun clearReports() {
         foregroundReports.clear()
         returnBeforeFallback = null
+        val saved = savedRecovery.value?.evidence ?: return
+        if (saved.reports.isNotEmpty() || saved.rejectedUntil != null) saveRecovery()
     }
 
     fun cancelReturn() {
