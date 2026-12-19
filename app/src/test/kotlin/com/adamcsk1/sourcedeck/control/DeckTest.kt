@@ -526,6 +526,33 @@ class DeckTest {
         assertEquals(stick.id, state.home)
     }
 
+    @Test fun delayedDiscoveryCannotUndoConfirmedReturnOrBlockNextSwitch() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away, Reply.Switched("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away)
+        deck.returnToFireTV()
+        inject(Reply.Switched("switch-2"), sources)
+        assertEquals(stick.id, state.active)
+        deck.select(game.id)
+        assertEquals(listOf(stick.id, game.id), link.switches)
+        inject(Reply.Switched("switch-3"), sources)
+        assertEquals(game.id, state.active)
+        inject(away, home)
+        assertFalse(state.hasDialog)
+        assertEquals(stick.id, state.active)
+    }
+
+    @Test fun discoveryDropsConfirmedInputIfPortDisappears() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Switched("switch-1"), Reply.Sources(listOf(stick)))
+        assertNull(state.active)
+        assertEquals(game.id, state.away)
+    }
+
     @Test fun oldDiscoveryTimeoutCannotInvalidateAReconnectedList() = runTest {
         ready()
         deck.turnScreenOff()

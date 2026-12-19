@@ -200,6 +200,8 @@ fun NoPorts(state: DeckState, deck: Deck) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Heading("Refreshing sources…") }
         return
     }
+    var confirming by remember(state.savedAddress) { mutableStateOf(false) }
+    if (confirming && state.canForget) return ForgetConfirmation(state, deck) { confirming = false }
     val failed = state.discovery == Discovery.FAILED
     SplitScreen(
         if (failed) "Can’t refresh sources" else "No HDMI inputs",
@@ -208,6 +210,7 @@ fun NoPorts(state: DeckState, deck: Deck) {
     ) {
         Action("Refresh sources", Modifier.fillMaxWidth().initialFocus()) { deck.connect(state.profile.address) }
         Action("Change TV address", Modifier.fillMaxWidth(), onClick = deck::editConnection)
+        if (state.canForget) Action("Forget TV", Modifier.fillMaxWidth()) { confirming = true }
     }
 }
 

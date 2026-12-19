@@ -220,7 +220,7 @@ class Deck(
             var retries = 0
             var clientKey = key
             while (isActive) {
-                screen = screen.copy(phase = Phase.CONNECTING, problem = repairReason.takeIf { screen.repairingWake })
+                screen = screen.copy(phase = Phase.CONNECTING, active = null, problem = repairReason.takeIf { screen.repairingWake })
                 foreground = null
                 var stable: Job? = null
                 val issue = try {
@@ -378,8 +378,9 @@ class Deck(
     }
 
     private fun acceptInputs(inputs: List<Input>) {
-        screen = screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, inputs = inputs)
-        acceptForeground(foreground)
+        val active = screen.active?.takeIf { id -> inputs.any { it.id == id } }
+        screen = screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, inputs = inputs, active = active)
+        foreground?.let(::acceptForeground)
     }
 
     private fun acceptForeground(appId: String?) {
@@ -514,6 +515,8 @@ class Deck(
     private fun complete(request: String) {
         val operation = pending?.takeIf { it.request == request }?.operation ?: return
         clearPending()
+        // A delayed input list must not reapply a foreground observation from before this switch.
+        if (operation is Operation.Switch || operation is Operation.Return) foreground = null
         screen = when (operation) {
             is Operation.Switch -> screen.copy(active = operation.target)
             is Operation.Return -> screen.copy(active = operation.home, recovery = null, problem = null)

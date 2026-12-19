@@ -170,6 +170,21 @@ class RemoteFlowTest {
         ui.onNodeWithText("No HDMI inputs").assertExists()
     }
 
+    @Test fun missingHdmiAllowsConfirmedForgetAndDefaultsToCancel() {
+        inputs = emptyList()
+        launch("Refresh sources")
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Saved LG TV  ·  10.0.0.1").assertExists()
+        ui.onNodeWithText("Cancel").assertIsFocused()
+        press(KEYCODE_BACK)
+        assertNotNull(store.saved.pairing)
+        ui.onNodeWithText("Refresh sources").assertIsFocused()
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Connect your LG TV").assertExists()
+        assertEquals(Profile(), store.saved)
+    }
+
     @Test fun recoveryWithRejectedDiscoveryOffersRefreshInsteadOfStaleCards() {
         launch()
         press(KEYCODE_DPAD_CENTER)
