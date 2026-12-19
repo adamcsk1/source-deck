@@ -118,6 +118,13 @@ class Deck(
     init {
         scope.launch {
             storage.watch {
+                if (screen.hasDialog && !screen.savingRecovery) {
+                    val latest = storage.refreshCards(screen.profile)
+                    if (latest != null) {
+                        screen = screen.copy(profile = latest, stored = latest, storageFailure = null)
+                        return@watch
+                    }
+                }
                 connection?.cancel()
                 clearPending()
                 link = null
@@ -129,6 +136,7 @@ class Deck(
         scope.launch {
             for (profile in saves) {
                 val deleting = profile.address.isEmpty()
+                if (!deleting && profile != screen.profile) continue
                 val failure = try {
                     if (!storage.save(profile)) continue
                     null

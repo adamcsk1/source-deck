@@ -1110,6 +1110,68 @@ class DeckTest {
         assertEquals(Phase.SETUP, state.phase)
     }
 
+    @Test fun anotherControllersCardEditPreservesBlindReturnAndPendingWake() = runTest {
+        ready()
+        val original = deck
+        val firstLink = link
+        start()
+        inject(registered, home, sources)
+        original.select(game.id)
+        firstLink.replies.trySend(away)
+        runCurrent()
+        deck.customize(game.id, Customization("Console"))
+        runCurrent()
+        assertEquals(game.id, original.state.value.away)
+        assertEquals("Console", original.state.value.title(game))
+        assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
+        original.returnToFireTV()
+        assertEquals(listOf(game.id, stick.id), firstLink.switches)
+        firstLink.replies.trySend(Reply.Switched("switch-2"))
+        runCurrent()
+        original.turnScreenOff()
+        original.turnScreenOn()
+        deck.toggleDisconnected()
+        runCurrent()
+        assertFalse(firstLink.closed)
+        assertEquals(Recovery.Wake(false), recovery.value?.restore(store.saved))
+        firstLink.replies.trySend(Reply.ScreenChanged("screen-4"))
+        runCurrent()
+        assertFalse(original.state.value.hasDialog)
+        assertFalse(original.state.value.profile.showDisconnected)
+    }
+
+    @Test fun changedReturnPortInvalidatesAnotherControllersBlindReturn() = runTest {
+        ready()
+        val original = deck
+        start()
+        inject(registered, home, sources)
+        original.select(game.id)
+        deck.chooseHome(game.id)
+        runCurrent()
+        assertEquals(Phase.STALE, original.state.value.phase)
+        assertNull(recovery.value)
+    }
+
+    @Test fun refreshingCardsDuringWakeCannotAuthorizeAnOlderQueuedEdit() = runTest {
+        ready()
+        val original = deck
+        start()
+        inject(registered, home, sources)
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        deck.customize(game.id, Customization("Console"))
+        runCurrent()
+        original.toggleDisconnected()
+        runCurrent()
+        original.turnScreenOff()
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(original.state.value.wakeDialog)
+        assertTrue(store.saved.showDisconnected)
+        assertEquals("Console", store.saved.custom[game.id]?.name)
+        assertEquals(store.saved, original.state.value.profile)
+    }
+
     @Test fun staleControllerCannotDeleteReplacementOrUseOldRecovery() = runTest {
         ready()
         val original = deck

@@ -37,7 +37,7 @@ After a disconnect, SourceDeck can return or wake the screen as soon as the TV a
 
 SourceDeck encrypts the saved connection and cards with an Android Keystore key. **Pair again** renews permissions without changing the trusted certificate. If the certificate changes, use **Review certificate** and repeat the independent check. Pairing a different TV replaces the saved profile only after input discovery succeeds. **Forget TV** clears the local profile after confirmation. A failed deletion can be retried.
 
-SourceDeck waits for the pairing and return port to be saved before switching away or turning off the screen. If the save fails, choose **Retry save** or **Discard unsaved changes** to reload the last saved settings, even if the TV disconnects. Failed card edits do not block TV control. If another instance changes the profile, choose **Reload settings** before continuing. **Forget TV** is also available when no HDMI inputs are reported. Check the saved address before confirming.
+SourceDeck waits for the pairing and return port to be saved before switching away or turning off the screen. If the save fails, choose **Retry save** or **Discard unsaved changes** to reload the last saved settings, even if the TV disconnects. Failed card edits do not block TV control. Card edits from another instance preserve an active **Return to Fire TV** or **Screen On** dialog. If the pairing or return port changes, choose **Reload settings** before continuing. **Forget TV** is also available when no HDMI inputs are reported. Check the saved address before confirming.
 
 ## Build and test
 
