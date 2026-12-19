@@ -24,6 +24,7 @@ class DeckTest {
     private val game = Input("HDMI_1", "PS5", "tv.game", true)
     private val av = Input("AV_1", "DVD", "tv.av", false)
     private val sources = Reply.Sources(listOf(game, stick, av))
+    private val remapped = Reply.Sources(listOf(game.copy(appId = stick.appId), stick.copy(appId = game.appId)))
     private val home = Reply.Foreground(stick.appId)
     private val away = Reply.Foreground(game.appId)
     private val registered = Reply.Registered("saved")
@@ -727,7 +728,7 @@ class DeckTest {
         inject(away)
         assertFalse(state.hasDialog)
         inject(registered, away)
-        assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
+        assertEquals(Recovery.Return(game.id, stick.id, false), recovery.value?.restore(store.saved))
         assertTrue(link.switches.isEmpty())
         advanceTimeBy(2_000)
         deck.returnToFireTV()
@@ -745,6 +746,7 @@ class DeckTest {
         advanceTimeBy(1_001)
         inject(registered, away, Reply.Rejected(WebOs.INPUTS))
         assertEquals(game.id, state.away)
+        assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
         advanceTimeBy(2_000)
         inject(home)
         assertFalse(state.hasDialog)
@@ -767,8 +769,79 @@ class DeckTest {
         link.close()
         advanceTimeBy(2_001)
         inject(registered, home)
+        assertTrue(state.hasDialog)
+        advanceTimeBy(7_999)
+        assertTrue(state.hasDialog)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(Discovery.FAILED, state.discovery)
         assertFalse(state.hasDialog)
         assertTrue(state.inputs.isEmpty())
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun cachedHomeCannotDismissReturnBeforeRemappedInputsArrive() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, home)
+        assertTrue(state.hasDialog)
+        inject(remapped)
+        assertEquals(game.id, state.active)
+        assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun singleForegroundCannotCountAsDepartureAndReturnAcrossRemap() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away, remapped)
+        assertEquals(stick.id, state.active)
+        assertEquals(Recovery.Return(game.id, stick.id, false), recovery.value?.restore(store.saved))
+        inject(home, away)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun foregroundBeforeAmbiguousListCannotDismissReturn() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, home, Reply.Sources(listOf(stick, game.copy(appId = stick.appId))))
+        assertNull(state.active)
+        assertTrue(state.hasDialog)
+        inject(sources)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun bothForegroundEventsBeforeFailedDiscoveryStillConfirmManualReturn() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away, home)
+        assertTrue(state.hasDialog)
+        inject(Reply.Rejected(WebOs.INPUTS))
+        assertFalse(state.hasDialog)
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun bothForegroundEventsBeforeRemapUseFreshPortIds() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, home, away, away)
+        assertTrue(state.hasDialog)
+        inject(remapped)
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
         assertTrue(link.switches.isEmpty())
     }
 

@@ -131,6 +131,7 @@ class Deck(
     private var connection: Job? = null
     private var link: TvLink? = null
     private var foreground: String? = null
+    private var previousForeground: String? = null
     private var legacyPanel = false
     private var wakeFailures = 0
     private var nextRequest = 0L
@@ -282,6 +283,7 @@ class Deck(
                 if (clientKey != null) clientKey = pairedProfile(address, pin)?.pairing?.key ?: clientKey
                 screen = screen.copy(phase = Phase.CONNECTING, active = null, problem = repairReason.takeIf { screen.repairingWake })
                 foreground = null
+                previousForeground = null
                 var stable: Job? = null
                 val issue = try {
                     open(address, pin, clientKey).use { socket ->
@@ -376,7 +378,7 @@ class Deck(
         // Recovery commands must still receive replies while discovery is outstanding.
         val refresh = if (screen.discovery == Discovery.LOADING) launch {
             delay(INPUT_TIMEOUT)
-            screen = screen.copy(discovery = Discovery.FAILED)
+            finishDiscovery(null)
         } else null
         try {
             for (reply in socket.replies) {
@@ -384,14 +386,14 @@ class Deck(
                     is Reply.Foreground -> acceptForeground(reply.appId)
                     is Reply.Sources -> {
                         refresh?.cancel()
-                        acceptInputs(reply.inputs)
+                        finishDiscovery(reply.inputs)
                     }
                     is Reply.Switched -> complete(reply.request)
                     is Reply.ScreenChanged -> complete(reply.request)
                     is Reply.Rejected -> {
                         if (reply.request == WebOs.INPUTS && screen.discovery == Discovery.LOADING) {
                             refresh?.cancel()
-                            screen = screen.copy(discovery = Discovery.FAILED)
+                            finishDiscovery(null)
                             continue
                         }
                         reject(reply)?.let { return@coroutineScope it }
@@ -402,6 +404,7 @@ class Deck(
             Problem.UNREACHABLE
         } finally {
             refresh?.cancel()
+            if (isActive && screen.discovery == Discovery.LOADING) finishDiscovery(null)
         }
     }
 
@@ -430,17 +433,29 @@ class Deck(
         // A failed enrollment must not displace a usable profile or its certificate pin.
         if (firstPair && screen.profile.pairing != null && ports.none { it.hdmi }) return false
         if (firstPair) save(candidate.copy(home = ports.foreground(initial?.appId)?.takeIf { it.hdmi }?.id))
-        acceptInputs(ports)
+        finishDiscovery(ports)
         return true
     }
 
-    private fun acceptInputs(inputs: List<Input>) {
-        val active = screen.active?.takeIf { id -> inputs.any { it.id == id } }
-        screen = screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
+    private fun finishDiscovery(inputs: List<Input>?) {
+        screen = if (inputs == null) screen.copy(discovery = Discovery.FAILED) else {
+            val active = screen.active?.takeIf { id -> inputs.any { it.id == id } }
+            screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
+        }
+        // Resolve both observations against one mapping, even if the viewer returned during discovery.
+        val recovery = screen.recovery as? Recovery.Return
+        val departure = screen.knownInputs.foreground(previousForeground)?.id
+        previousForeground = null
+        if (recovery != null && departure != null && departure != recovery.home) {
+            screen = screen.copy(recovery = recovery.copy(departed = true))
+        }
         foreground?.let(::acceptForeground)
     }
 
     private fun acceptForeground(appId: String?) {
+        if (screen.discovery == Discovery.LOADING && foreground != null && foreground != appId) {
+            previousForeground = foreground
+        }
         foreground = appId
         val observed = screen.knownInputs.foreground(appId)?.id
         screen = screen.copy(active = observed.takeIf { screen.discovery == Discovery.CURRENT })
@@ -448,10 +463,10 @@ class Deck(
         recentSwitch?.let { rejected ->
             if (observed == rejected.action.away && rejected.action.home == screen.profile.home) {
                 clearPending()
-                screen = screen.copy(recovery = rejected.action.copy(departed = true), problem = null)
-                return
+                screen = screen.copy(recovery = rejected.action, problem = null)
             }
         }
+        if (screen.discovery == Discovery.LOADING) return
         val recovery = screen.recovery as? Recovery.Return ?: return
         if (observed != recovery.home) screen = screen.copy(recovery = recovery.copy(departed = true))
         else if (recovery.departed) cancelReturn()
