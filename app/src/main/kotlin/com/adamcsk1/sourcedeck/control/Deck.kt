@@ -212,8 +212,11 @@ class Deck(
         val rejected = activeRejection(nowMillis())
         val original = rejected?.action ?: returnBeforeFallback ?: value.recovery as? Recovery.Return
         val evidence = original?.let {
-            val inputApps = value.knownInputs.associate { input -> input.id to input.appId }
-            ReturnEvidence(it, rejected?.expiresAt, foregroundReports.toList(), inputApps)
+            ReturnEvidence(
+                it, rejected?.expiresAt, foregroundReports.toList(),
+                value.knownInputs.associate { input -> input.id to input.appId },
+                replayGuardInputs.associate { input -> input.id to input.appId },
+            )
         }
         savedRecovery.value = SavedRecovery.capture(value.profile, value.recovery, evidence)
     }
@@ -257,6 +260,7 @@ class Deck(
             val task = savedRecovery.value?.forProfile(saved)
             if (task == null) savedRecovery.value = null
             task?.evidence?.let {
+                replayGuardInputs = it.replayGuardInputs
                 foregroundReports.addAll(it.reports)
                 if (it.rejectedUntil != null) rejectedSwitch = RejectedSwitch(it.original, it.rejectedUntil)
                 else if (it.reports.isNotEmpty()) returnBeforeFallback = it.original

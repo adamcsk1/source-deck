@@ -16,9 +16,13 @@ internal data class ReturnEvidence(
     val rejectedUntil: Long?,
     val reports: List<ForegroundReport>,
     private val inputApps: Map<String, String?>,
+    private val guardApps: Map<String, String?>,
 ) : Serializable {
-    // Keep only the mapping needed for fallback, not the TV's labels or connection status.
-    val cachedInputs get() = inputApps.map { (id, appId) -> Input(id, "", appId, null) }
+    // Older mappings can block a retry, but must never confirm a return during fallback.
+    val cachedInputs get() = inputApps.asInputs()
+    val replayGuardInputs get() = guardApps.asInputs()
+
+    private fun Map<String, String?>.asInputs() = map { (id, appId) -> Input(id, "", appId, null) }
 }
 
 data class SavedRecovery private constructor(

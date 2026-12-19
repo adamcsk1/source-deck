@@ -725,6 +725,40 @@ class DeckTest {
         assertTrue(link.switches.isEmpty())
     }
 
+    @Test fun restoredEmptyListStillGuardsFreshReturnAgainstManualChanges() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Sources(emptyList()))
+        val task = recreateTask()
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+        inject(home, Reply.Foreground(pc.appId), Reply.Sources(listOf(game, pc)))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        inject(Reply.Foreground(pc.appId), Reply.Sources(listOf(game, stick, pc)))
+        assertEquals(pc.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(task.value)
+    }
+
+    @Test fun restoredReplayGuardCannotConfirmHomeOrSuppressOverlayRetry() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Sources(emptyList()))
+        recreateTask()
+        inject(registered, home, Reply.Rejected(WebOs.INPUTS))
+        assertTrue(state.hasDialog)
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        inject(home, Reply.Foreground("settings"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
     @Test fun incompleteListAndOverlayAloneDoNotVetoReplay() = runTest {
         returnDuringDiscovery()
         inject(Reply.Sources(emptyList()), home, Reply.Foreground("settings"))
