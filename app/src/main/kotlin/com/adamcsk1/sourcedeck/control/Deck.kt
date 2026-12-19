@@ -198,12 +198,14 @@ class Deck(
         val stored = screen.stored
         if (!profile.sameTvAndPort(stored)) return false
         val rotating = profile.pairing?.key != stored.pairing?.key
-        if (!rotating && !screen.hasDialog && recentSwitch == null) return false
-        // Compare the committed key, then retry only the rotation on top of the newer cards.
-        val latest = storage.refreshCards(stored) ?: return false
-        val merged = if (rotating) latest.copy(pairing = profile.pairing) else latest
-        screen = screen.copy(profile = merged, stored = latest, savingRecovery = rotating, storageFailure = null)
-        if (rotating) saves.trySend(merged)
+        val action = screen.recovery ?: recentSwitch?.action
+        if (!rotating && action == null) return false
+        val latest = storage.refresh(stored, action) ?: return false
+        // Never overwrite a newer key committed by another controller.
+        val retryRotation = rotating && latest.pairing?.key == stored.pairing?.key
+        val merged = if (retryRotation) latest.copy(pairing = profile.pairing) else latest
+        screen = screen.copy(profile = merged, stored = latest, savingRecovery = retryRotation, storageFailure = null)
+        if (retryRotation) saves.trySend(merged)
         return true
     }
 
@@ -253,6 +255,9 @@ class Deck(
         }
     }
 
+    private fun pairedProfile(address: String, pin: String?) =
+        screen.profile.takeIf { it.address == address && it.pairing?.fingerprint == pin }
+
     private fun startConnection(address: String, pin: String?, key: String?) {
         if (!ensureCurrentProfile()) return clearPending()
         if (screen.phase == Phase.FORGETTING || screen.phase == Phase.LOADING || screen.storageFailure == StorageFailure.LOAD) return
@@ -274,6 +279,7 @@ class Deck(
             var retries = 0
             var clientKey = key
             while (isActive) {
+                if (clientKey != null) clientKey = pairedProfile(address, pin)?.pairing?.key ?: clientKey
                 screen = screen.copy(phase = Phase.CONNECTING, active = null, problem = repairReason.takeIf { screen.repairingWake })
                 foreground = null
                 var stable: Job? = null
@@ -343,8 +349,9 @@ class Deck(
         } ?: return Problem.PAIRING
         val key = registered.key ?: clientKey ?: return Problem.PAIRING
         authenticated(key)
-        val previous = screen.profile.takeIf { it.address == screen.address && it.pairing?.fingerprint == pin }
-        val candidate = if (previous != null && previous.pairing?.key == key) previous
+        val previous = pairedProfile(screen.address, pin)
+        // An echo of the key sent before a concurrent renewal is not another rotation.
+        val candidate = if (previous != null && (key == clientKey || previous.pairing?.key == key)) previous
             else (previous ?: Profile(screen.address)).copy(pairing = Pairing(pin, key))
         // The TV may already have revoked its old key. Only a new identity must wait for discovery.
         if (previous != null && candidate != previous) save(candidate)

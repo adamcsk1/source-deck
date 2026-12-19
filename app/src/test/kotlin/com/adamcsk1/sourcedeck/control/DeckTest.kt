@@ -1423,6 +1423,77 @@ class DeckTest {
         assertFalse(original.state.value.profile.showDisconnected)
     }
 
+    @Test fun changedReturnPortKeepsAnotherControllersLegacyWakeProtected() = runTest {
+        ready()
+        val waking = deck
+        val first = link
+        waking.turnScreenOff()
+        inject(Reply.Rejected("screen-1", missingService = true), Reply.ScreenChanged("screen-legacy-2"))
+        start(MutableStateFlow(null))
+        inject(registered, home, sources)
+        deck.chooseHome(game.id)
+        runCurrent()
+        assertEquals(game.id, waking.state.value.profile.home)
+        assertEquals(Recovery.Wake(true), recovery.value?.restore(store.saved))
+        assertFalse(state.canForget)
+        waking.turnScreenOn()
+        assertEquals("ssap://com.webos.service.tv.power/turnOnScreen", first.commands.last().getString("uri"))
+    }
+
+    @Test fun anotherControllersKeyRotationKeepsWakeAndUpdatesAutomaticReconnect() = runTest {
+        ready()
+        val waking = deck
+        val first = link
+        waking.turnScreenOff()
+        inject(Reply.ScreenChanged("screen-1"))
+        start(MutableStateFlow(null))
+        inject(Reply.Registered("rotated"), home, sources)
+        assertTrue(waking.state.value.wakeDialog)
+        assertFalse(state.canForget)
+        first.close()
+        advanceTimeBy(1_001)
+        assertEquals("rotated", link.key)
+        inject(Reply.Registered(null))
+        assertEquals(2, link.commands.size)
+        waking.turnScreenOn()
+        assertTrue(link.commands.last().getString("uri").endsWith("turnOnScreen"))
+    }
+
+    @Test fun registrationWithOldKeyCannotUndoAnotherControllersRotationDuringReturn() = runTest {
+        ready()
+        val returning = deck
+        deck.select(game.id)
+        inject(away)
+        link.close()
+        advanceTimeBy(1_001)
+        val reconnect = link
+        start(MutableStateFlow(null))
+        inject(Reply.Registered("rotated"), away, sources)
+        assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
+        reconnect.replies.trySend(registered).getOrThrow()
+        runCurrent()
+        assertEquals("rotated", store.saved.pairing?.key)
+        assertEquals("rotated", returning.state.value.profile.pairing?.key)
+        returning.returnToFireTV()
+        assertEquals(listOf(stick.id), reconnect.switches)
+    }
+
+    @Test fun anotherControllersReplacementNeverInheritsWake() = runTest {
+        ready()
+        val waking = deck
+        val first = link
+        waking.turnScreenOff()
+        inject(Reply.ScreenChanged("screen-1"))
+        start(MutableStateFlow(null))
+        inject(registered, home, sources)
+        enroll("10.0.0.8")
+        inject(registered, home, sources)
+        assertEquals(Phase.STALE, waking.state.value.phase)
+        assertNull(recovery.value)
+        assertTrue(first.closed)
+        assertTrue(state.canForget)
+    }
+
     @Test fun changedReturnPortInvalidatesAnotherControllersBlindReturn() = runTest {
         ready()
         val original = deck

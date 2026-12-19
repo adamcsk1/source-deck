@@ -70,9 +70,11 @@ abstract class ProfileStore(private val file: Access = Access()) {
             file.revision.collect { if (!current) invalidate() }
         }
 
-        fun refreshCards(profile: Profile): Profile? {
+        fun refresh(profile: Profile, action: Recovery?): Profile? {
             val latest = file.revision.value ?: return null
-            if (!profile.sameRecovery(latest.profile)) return null
+            if (!profile.sameRecovery(latest.profile)) {
+                if (action == null || SavedRecovery.capture(profile, action)?.restore(latest.profile) == null) return null
+            }
             loaded = latest
             return latest.profile
         }
