@@ -15,6 +15,8 @@ import javax.net.ssl.SSLPeerUnverifiedException
 
 private const val INPUT_TIMEOUT = 8_000L
 private const val COMMAND_TIMEOUT = 8_000L
+// Allow two 20s WebSocket pings to detect a dead link after the acknowledgement timeout.
+private const val RECOVERY_WINDOW = COMMAND_TIMEOUT + 40_000L
 private const val REJECTION_WINDOW = 2_000L
 private const val MAX_RETRIES = 3
 private const val WAKE_FAILURE_LIMIT = 2
@@ -49,11 +51,12 @@ private sealed interface Operation {
 
 private data class Pending(
     val operation: Operation,
+    val replayUntil: Long? = null,
     val request: String? = null,
     val timedOut: Boolean = false,
     val retriesLeft: Int = MAX_RETRIES,
 ) {
-    val restoring get() = operation is Operation.Return || operation == Operation.ScreenOn
+    val restoring get() = replayUntil != null
 }
 
 private data class RejectedSwitch(val action: Recovery.Return, val inputs: List<Input>, val expiresAt: Long)
@@ -120,9 +123,11 @@ class Deck(
     private var wakeFailures = 0
     private var nextRequest = 0L
     private var pending: Pending? = null
+    // Late success can still confirm the last request, but cannot authorize another send.
+    private val unexpired get() = pending?.takeIf { it.replayUntil == null || nowMillis() < it.replayUntil }
     private var rejectedSwitch: RejectedSwitch? = null
     private val recentSwitch get() = rejectedSwitch?.takeIf { nowMillis() < it.expiresAt }
-    private var deadline: Job? = null
+    private var ackTimeout: Job? = null
 
     init {
         scope.launch {
@@ -277,9 +282,9 @@ class Deck(
 
     private fun disconnect() {
         link = null
-        deadline?.cancel()
+        ackTimeout?.cancel()
         // Only replay an explicit OK to restore, never a switch away or a screen-off request.
-        pending = pending?.takeIf { it.restoring && it.retriesLeft > 0 }?.copy(request = null)
+        pending = unexpired?.takeIf { it.restoring && it.retriesLeft > 0 }?.copy(request = null)
     }
 
     private suspend fun runSession(
@@ -320,7 +325,7 @@ class Deck(
                 phase = Phase.READY, repairingWake = false, discovery = Discovery.LOADING, problem = null,
                 inputs = emptyList(), active = null,
             )
-            pending?.let { send(it.operation, it.retriesLeft - 1) }
+            unexpired?.let { send(it.copy(retriesLeft = it.retriesLeft - 1)) }
         }
         if (!socket.send(WebOs.foreground()) || !socket.send(WebOs.inputs())) return Problem.UNREACHABLE
         if (!recovering && !loadInputs(socket, candidate, previous == null)) return Problem.INPUTS
@@ -454,7 +459,7 @@ class Deck(
             if (!screen.recoveryStored) return
             screen = screen.copy(recovery = Recovery.Return(id, home))
         }
-        send(Operation.Switch(id))
+        send(Pending(Operation.Switch(id)))
     }
 
     fun returnToFireTV() {
@@ -467,7 +472,7 @@ class Deck(
         if (screen.phase != Phase.READY || screen.home == null || !screen.recoveryStored || screen.hasDialog || pending != null) return
         wakeFailures = 0
         screen = screen.copy(recovery = Recovery.Wake(legacyPanel))
-        send(Operation.ScreenOff)
+        send(Pending(Operation.ScreenOff))
     }
 
     fun turnScreenOn() {
@@ -476,19 +481,21 @@ class Deck(
 
     private fun restore(operation: Operation) {
         if (screen.phase == Phase.PAIRING) return
-        val attempt = pending
+        val attempt = unexpired
         if (attempt?.restoring == true && !attempt.timedOut && screen.phase != Phase.OFFLINE) return
-        if (screen.phase == Phase.READY) send(operation)
+        val command = Pending(operation, replayUntil = nowMillis() + RECOVERY_WINDOW)
+        if (screen.phase == Phase.READY) send(command)
         else {
-            pending = Pending(operation)
+            pending = command
             if (screen.phase == Phase.OFFLINE) connect(screen.profile.address)
         }
     }
 
-    private fun send(operation: Operation, retriesLeft: Int = MAX_RETRIES) {
+    private fun send(command: Pending) {
         if (!storage.current) return
         clearPending()
         screen = screen.copy(problem = null)
+        val operation = command.operation
         val prefix = when (operation) {
             is Operation.Switch, is Operation.Return -> "switch-"
             else -> if (legacyPanel) "screen-legacy-" else "screen-"
@@ -499,14 +506,14 @@ class Deck(
             is Operation.Return -> WebOs.switch(request, operation.home)
             else -> WebOs.screen(request, on = operation == Operation.ScreenOn, legacy = legacyPanel)
         }
-        val attempt = Pending(operation, request, retriesLeft = retriesLeft)
+        val attempt = command.copy(request = request, timedOut = false)
         pending = attempt
         if (link?.send(message) != true) {
             // A refused enqueue is a dead link, not a TV rejection. Reuse the bounded reconnect loop.
             if (attempt.restoring) link?.close() else reject(Reply.Rejected(request), sent = false)
             return
         }
-        deadline = scope.launch {
+        ackTimeout = scope.launch {
             delay(COMMAND_TIMEOUT)
             if (needsWakeRepair(attempt)) {
                 connection?.cancel()
@@ -517,11 +524,6 @@ class Deck(
             }
             pending = if (attempt.restoring) attempt.copy(timedOut = true) else null
             screen = screen.copy(problem = if (screen.wakeDialog) Problem.SCREEN_TIMEOUT else Problem.TIMEOUT)
-            if (attempt.restoring) {
-                // Allow two 20s WebSocket pings to detect a dead link. A fresh OK supersedes this attempt.
-                delay(40_000)
-                pending = pending?.copy(retriesLeft = 0)
-            }
         }
     }
 
@@ -546,11 +548,11 @@ class Deck(
     }
 
     private fun reject(reply: Reply.Rejected, sent: Boolean = true): Problem? {
-        val attempt = pending?.takeIf { it.request == reply.request } ?: return null
+        val attempt = unexpired?.takeIf { it.request == reply.request } ?: return null
         if (screen.wakeDialog && reply.missingService && !legacyPanel && (attempt.restoring || storage.canDepart)) {
             legacyPanel = true
             screen = screen.copy(recovery = Recovery.Wake(true))
-            send(attempt.operation, attempt.retriesLeft)
+            send(attempt)
             return null
         }
         if (needsWakeRepair(attempt)) return Problem.SCREEN_ON
@@ -572,7 +574,7 @@ class Deck(
     }
 
     private fun clearPending() {
-        deadline?.cancel()
+        ackTimeout?.cancel()
         rejectedSwitch = null
         pending = null
     }

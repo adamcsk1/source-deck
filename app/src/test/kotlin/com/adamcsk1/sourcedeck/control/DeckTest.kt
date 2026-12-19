@@ -755,6 +755,66 @@ class DeckTest {
         assertFalse(state.hasDialog)
     }
 
+    @Test fun disconnectBeforeExpiryCannotReplayReturnAfterSlowRegistration() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        deck.returnToFireTV()
+        advanceTimeBy(47_000)
+        link.close()
+        advanceTimeBy(59_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        assertEquals(game.id, state.away)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun offlineWakeExpiresWhileWaitingForItsFirstRegistration() = runTest {
+        ready()
+        deck.turnScreenOff()
+        link.close()
+        runCurrent()
+        deck.turnScreenOn()
+        advanceTimeBy(48_000)
+        inject(registered)
+        assertEquals(2, link.commands.size)
+        assertTrue(state.wakeDialog)
+        deck.turnScreenOn()
+        assertTrue(link.commands.last().getString("uri").endsWith("turnOnScreen"))
+    }
+
+    @Test fun expiredMissingServiceReplyCannotSendOrSelectLegacyWake() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        advanceTimeBy(120_000)
+        inject(Reply.Rejected("screen-2", missingService = true))
+        assertEquals(4, link.commands.size)
+        assertEquals(Recovery.Wake(false), recovery.value?.restore(store.saved))
+        deck.turnScreenOn()
+        assertEquals("ssap://com.webos.service.tvpower/power/turnOnScreen", link.commands.last().getString("uri"))
+    }
+
+    @Test fun reconnectAndLegacyFallbackCannotRestartWakeWindow() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered)
+        advanceTimeBy(46_000)
+        inject(Reply.Rejected("screen-3", missingService = true))
+        val legacy = "ssap://com.webos.service.tv.power/turnOnScreen"
+        assertEquals(legacy, link.commands.last().getString("uri"))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertEquals(2, link.commands.size)
+        deck.turnScreenOn()
+        assertEquals(legacy, link.commands.last().getString("uri"))
+    }
+
     @Test fun lateWakeSuccessClearsTimeoutUnlessAnotherOkSupersededIt() = runTest {
         ready()
         deck.turnScreenOff()
