@@ -63,8 +63,8 @@ class DeckTest {
         }
     }
 
-    private fun TestScope.start() {
-        deck = Deck(backgroundScope, store, testScheduler::currentTime, recovery) { _, pin, key ->
+    private fun TestScope.start(task: MutableStateFlow<SavedRecovery?> = recovery) {
+        deck = Deck(backgroundScope, store, testScheduler::currentTime, task) { _, pin, key ->
             Link(pin, key).apply {
                 if (pin == null) {
                     assertNull(key)
@@ -1087,6 +1087,49 @@ class DeckTest {
         assertTrue(link.commands.isEmpty())
         inject(Reply.Registered(null))
         assertTrue(link.commands.first().getString("uri").endsWith("turnOnScreen"))
+    }
+
+    @Test fun cardCommitDuringKeyRotationPreservesWakeAndBothWrites() = runTest {
+        ready()
+        val editor = deck
+        val task = MutableStateFlow<SavedRecovery?>(null)
+        start(task)
+        inject(registered, home, sources)
+        deck.turnScreenOff()
+        inject(Reply.ScreenChanged("screen-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        editor.toggleDisconnected()
+        runCurrent()
+        inject(Reply.Registered("rotated"))
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(Phase.READY, state.phase)
+        assertEquals("rotated", store.saved.pairing?.key)
+        assertFalse(store.saved.showDisconnected)
+        assertTrue(state.recoveryStored)
+        assertEquals(Recovery.Wake(false), task.value?.restore(store.saved))
+        deck.turnScreenOn()
+        assertTrue(link.commands.last().getString("uri").endsWith("turnOnScreen"))
+    }
+
+    @Test fun delayedDiscoveryCannotRevertCardsMergedWithRotatedKey() = runTest {
+        ready()
+        val editor = deck
+        start(MutableStateFlow(null))
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        editor.customize(game.id, Customization("Console"))
+        runCurrent()
+        inject(Reply.Registered("rotated"))
+        gate.complete(Unit)
+        runCurrent()
+        inject(home, sources)
+        assertEquals("rotated", store.saved.pairing?.key)
+        assertEquals("Console", store.saved.custom[game.id]?.name)
+        assertEquals(store.saved, state.profile)
     }
 
     @Test fun sameTvRenewalSurvivesRejectedDiscoveryAndRestart() = runTest {

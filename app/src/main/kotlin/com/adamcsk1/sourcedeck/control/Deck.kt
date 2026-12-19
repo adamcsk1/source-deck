@@ -132,13 +132,7 @@ class Deck(
     init {
         scope.launch {
             storage.watch {
-                if ((screen.hasDialog || recentSwitch != null) && !screen.savingRecovery) {
-                    val latest = storage.refreshCards(screen.profile)
-                    if (latest != null) {
-                        screen = screen.copy(profile = latest, stored = latest, storageFailure = null)
-                        return@watch
-                    }
-                }
+                if (refreshCards()) return@watch
                 connection?.cancel()
                 clearPending()
                 link = null
@@ -173,6 +167,20 @@ class Deck(
             }
         }.invokeOnCompletion { storage.setChangingRecovery(false) }
         load()
+    }
+
+    private fun refreshCards(): Boolean {
+        val profile = screen.profile
+        val stored = screen.stored
+        if (!profile.sameTvAndPort(stored)) return false
+        val rotating = profile.pairing?.key != stored.pairing?.key
+        if (!rotating && !screen.hasDialog && recentSwitch == null) return false
+        // Compare the committed key, then retry only the rotation on top of the newer cards.
+        val latest = storage.refreshCards(stored) ?: return false
+        val merged = if (rotating) latest.copy(pairing = profile.pairing) else latest
+        screen = screen.copy(profile = merged, stored = latest, savingRecovery = rotating, storageFailure = null)
+        if (rotating) saves.trySend(merged)
+        return true
     }
 
     fun load() {
@@ -390,10 +398,7 @@ class Deck(
         val ports = inputs ?: return false
         // A failed enrollment must not displace a usable profile or its certificate pin.
         if (firstPair && screen.profile.pairing != null && ports.none { it.hdmi }) return false
-        val profile = if (firstPair) {
-            candidate.copy(home = ports.foreground(initial?.appId)?.takeIf { it.hdmi }?.id)
-        } else candidate
-        if (profile != screen.profile) save(profile)
+        if (firstPair) save(candidate.copy(home = ports.foreground(initial?.appId)?.takeIf { it.hdmi }?.id))
         acceptInputs(ports)
         return true
     }

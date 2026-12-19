@@ -18,9 +18,10 @@ data class Profile(
     val showDisconnected: Boolean = true,
     val custom: Map<String, Customization> = emptyMap(),
 ) {
-    internal fun sameRecovery(other: Profile) =
-        address == other.address && home == other.home &&
-            pairing?.fingerprint == other.pairing?.fingerprint && pairing?.key == other.pairing?.key
+    internal fun sameTvAndPort(other: Profile) =
+        address == other.address && home == other.home && pairing?.fingerprint == other.pairing?.fingerprint
+
+    internal fun sameRecovery(other: Profile) = sameTvAndPort(other) && pairing?.key == other.pairing?.key
 }
 
 abstract class ProfileStore(private val file: Access = Access()) {
