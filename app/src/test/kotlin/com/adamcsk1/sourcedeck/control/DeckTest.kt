@@ -1222,6 +1222,76 @@ class DeckTest {
         assertTrue(link.switches.isEmpty())
     }
 
+    @Test fun hiddenReturnAcceptsLateSuccessWithoutTimeoutOrReopening() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        deck.returnToFireTV()
+        inject(Reply.Sources(emptyList()))
+        advanceTimeBy(8_001)
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        inject(Reply.Switched("switch-2"), sources)
+        assertEquals(stick.id, state.active)
+        assertNull(recovery.value)
+        assertFalse(state.hasDialog)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun matchingReturnSuccessAfterListCorrectionStillCompletes() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        deck.returnToFireTV()
+        inject(Reply.Sources(listOf(game, stick.copy(appId = game.appId))), sources)
+        assertEquals(game.id, state.away)
+        inject(Reply.Switched("switch-2"))
+        assertFalse(state.hasDialog)
+        assertEquals(stick.id, state.active)
+        assertNull(recovery.value)
+    }
+
+    @Test fun hiddenReturnRejectionRetiresOnlyTheMatchingRequest() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        deck.returnToFireTV()
+        inject(Reply.Sources(emptyList()), Reply.Rejected("switch-2"), Reply.Switched("switch-2"))
+        assertNull(state.problem)
+        inject(sources)
+        assertEquals(game.id, state.away)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id, stick.id), link.switches)
+    }
+
+    @Test fun hiddenReturnCannotReplayOrConsumeFreshOkAfterReconnect() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        deck.returnToFireTV()
+        inject(Reply.Sources(listOf(stick)))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered, sources)
+        assertTrue(link.switches.isEmpty())
+        assertEquals(game.id, state.away)
+        deck.returnToFireTV()
+        inject(Reply.Switched("switch-2"))
+        assertEquals(game.id, state.away)
+        assertEquals(listOf(stick.id), link.switches)
+        inject(Reply.Switched("switch-3"))
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun hiddenReturnCannotBlockOrOverrideANewCard() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        deck.returnToFireTV()
+        inject(Reply.Sources(listOf(stick, av)))
+        deck.select(av.id)
+        inject(Reply.Switched("switch-2"), Reply.Switched("switch-3"), sources)
+        assertEquals(listOf(stick.id, av.id), link.switches)
+        assertEquals(av.id, state.active)
+        assertEquals(av.id, state.away)
+    }
+
     @Test fun lateResolutionAfterMissingPortHonorsInterveningManualReturn() = runTest {
         reconnectAfterRejection()
         inject(away, Reply.Sources(listOf(stick)), home, Reply.Foreground("launcher"))

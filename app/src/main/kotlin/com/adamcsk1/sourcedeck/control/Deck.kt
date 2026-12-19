@@ -59,6 +59,7 @@ private data class Pending(
     val timedOut: Boolean = false,
     val retriesLeft: Int = MAX_RETRIES,
     val returnProgress: ReturnProgress = ReturnProgress.WAITING,
+    val successOnly: Boolean = false,
 ) {
     val restoring get() = replayUntil != null
 }
@@ -144,7 +145,8 @@ class Deck(
     private var nextRequest = 0L
     private var pending: Pending? = null
     // Late success can still confirm the last request, but cannot authorize another send.
-    private val unexpired get() = pending?.takeIf { it.replayUntil == null || nowMillis() < it.replayUntil }
+    private val activeCommand get() = pending?.takeUnless { it.successOnly }
+    private val unexpired get() = activeCommand?.takeIf { it.replayUntil == null || nowMillis() < it.replayUntil }
     private var rejectedSwitch: RejectedSwitch? = null
     private var ackTimeout: Job? = null
 
@@ -585,18 +587,17 @@ class Deck(
             if (input != action.home) action = action.copy(departed = true)
             else if (action.departed) {
                 if (current) cancelReturn()
-                else if (pending?.operation !is Operation.Return) dismissReturn()
+                else if (activeCommand?.operation !is Operation.Return) dismissReturn()
                 return
             }
         }
         if (current) {
             if (action != null) rejectedSwitch = null
             val port = action?.home ?: rejected?.action?.away
-            if (unresolved >= 0 && port != null && !screen.knownInputs.identifies(port)) {
-                retainReportsFrom(unresolved, beforeUnresolved)
-            } else clearReports()
+            val incomplete = unresolved >= 0 && port != null && !screen.knownInputs.identifies(port)
+            if (incomplete) retainReportsFrom(unresolved, beforeUnresolved) else clearReports()
             if (action == null) {
-                if (pending?.operation is Operation.Return) clearCommand()
+                if (pending?.operation is Operation.Return) clearCommand(keepSuccess = incomplete)
                 if (screen.recovery is Recovery.Return) dismissReturn()
                 return
             }
@@ -645,7 +646,7 @@ class Deck(
     fun select(id: String) {
         if (!storage.canDepart) return
         val home = screen.home ?: return
-        if (screen.phase != Phase.READY || screen.hasDialog || pending != null) return
+        if (screen.phase != Phase.READY || screen.hasDialog || activeCommand != null) return
         if (id == screen.active || screen.inputs.none { it.id == id }) return
         if (id != home) {
             if (!screen.recoveryStored) return
@@ -663,7 +664,7 @@ class Deck(
         ensureCurrentProfile() && storage.canDepart && screen.home != null && screen.recoveryStored
 
     fun turnScreenOff() {
-        if (screen.phase != Phase.READY || screen.hasDialog || pending != null || !canTurnScreenOff()) return
+        if (screen.phase != Phase.READY || screen.hasDialog || activeCommand != null || !canTurnScreenOff()) return
         wakeFailures = 0
         send(Pending(Operation.ScreenOff))
     }
@@ -747,6 +748,10 @@ class Deck(
     }
 
     private fun reject(reply: Reply.Rejected, sent: Boolean = true): Problem? {
+        if (pending?.successOnly == true && pending?.request == reply.request) {
+            clearCommand()
+            return null
+        }
         val attempt = unexpired?.takeIf { it.request == reply.request } ?: return null
         if (screen.wakeDialog && reply.missingService && !legacyPanel && (attempt.restoring || canTurnScreenOff())) {
             legacyPanel = true
@@ -776,9 +781,9 @@ class Deck(
         return null
     }
 
-    private fun clearCommand() {
+    private fun clearCommand(keepSuccess: Boolean = false) {
         ackTimeout?.cancel()
-        pending = null
+        pending = if (keepSuccess) pending?.copy(successOnly = true) else null
     }
 
     private fun clearPending() {
