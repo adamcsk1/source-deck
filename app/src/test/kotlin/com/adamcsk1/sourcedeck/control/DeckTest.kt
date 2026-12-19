@@ -26,6 +26,7 @@ class DeckTest {
     private val address = "192.168.1.40"
     private val stick = Input("HDMI_2", "HDMI 2", "tv.stick", true)
     private val game = Input("HDMI_1", "PS5", "tv.game", true)
+    private val pc = Input("HDMI_3", "PC", "tv.pc", true)
     private val av = Input("AV_1", "DVD", "tv.av", false)
     private val sources = Reply.Sources(listOf(game, stick, av))
     private val remapped = Reply.Sources(listOf(game.copy(appId = stick.appId), stick.copy(appId = game.appId)))
@@ -634,6 +635,48 @@ class DeckTest {
         assertTrue(link.switches.isEmpty())
         inject(sources)
         assertFalse(state.hasDialog)
+    }
+
+    private fun TestScope.returnWithUnresolvedDeparture(partial: List<Input>) {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Switched("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away, Reply.Sources(partial))
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+        inject(home, Reply.Foreground(pc.appId))
+        assertEquals(pc.id, state.active)
+    }
+
+    @Test fun missingDeparturePortCannotReplayReturnOverManualSelection() = runTest {
+        returnWithUnresolvedDeparture(listOf(stick, pc))
+        advanceTimeBy(45_998)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        inject(Reply.Foreground(pc.appId), Reply.Sources(listOf(game, stick, pc)))
+        assertEquals(pc.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+    }
+
+    @Test fun ambiguousDeparturePortCannotLetLateSuccessReplaceManualSelection() = runTest {
+        returnWithUnresolvedDeparture(listOf(game, stick, pc, av.copy(appId = game.appId)))
+        inject(Reply.Switched("switch-2"))
+        assertEquals(pc.id, state.active)
+        assertNull(recovery.value)
+    }
+
+    @Test fun correctedDeparturePortResolvesEarlierHomeAndManualSelection() = runTest {
+        returnWithUnresolvedDeparture(listOf(stick, pc))
+        assertTrue(state.hasDialog)
+        inject(Reply.Sources(listOf(game, stick, pc)))
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+        assertEquals(pc.id, state.active)
     }
 
     @Test fun ambiguousHomeSurvivesOverlayAndTaskRestoreUntilVerified() = runTest {

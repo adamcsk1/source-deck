@@ -488,13 +488,15 @@ class Deck(
 
     private fun List<Input>.identifies(port: String) = foreground(find { it.id == port }?.appId)?.id == port
 
+    private fun List<Input>.identifies(action: Recovery.Return) = identifies(action.away) && identifies(action.home)
+
     private fun finishDiscovery(inputs: List<Input>?) {
         val remapping = screen.discovery == Discovery.CURRENT && screen.active == null
         screen = if (inputs == null) screen.copy(discovery = Discovery.FAILED) else {
             // An older mapping may veto an automatic switch, never confirm one.
             val action = trackedRecovery() as? Recovery.Return
             if (action != null) {
-                if (inputs.identifies(action.home)) replayGuardInputs = emptyList()
+                if (inputs.identifies(action)) replayGuardInputs = emptyList()
                 else if (replayGuardInputs.isEmpty()) replayGuardInputs = screen.knownInputs
             }
             val active = if (foreground != null) inputs.foreground(foreground?.appId)?.id
@@ -599,8 +601,11 @@ class Deck(
         }
         if (current) {
             if (action != null) rejectedSwitch = null
-            val port = action?.home ?: rejected?.action?.away
-            val incomplete = unresolved >= 0 && port != null && !screen.knownInputs.identifies(port)
+            val incomplete = unresolved >= 0 && when {
+                action != null -> !screen.knownInputs.identifies(action)
+                rejected != null -> !screen.knownInputs.identifies(rejected.action.away)
+                else -> false
+            }
             if (incomplete) retainReportsFrom(unresolved, beforeUnresolved) else clearReports()
             if (action == null) {
                 if (pending?.operation is Operation.Return) clearCommand(keepSuccess = incomplete)
