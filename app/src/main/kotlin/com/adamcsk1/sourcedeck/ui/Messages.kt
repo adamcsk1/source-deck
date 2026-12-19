@@ -10,6 +10,7 @@ fun Problem.message() = when (this) {
     Problem.PROTOCOL -> "The TV sent an unsupported response. Check the TV address before retrying."
     Problem.INPUTS -> "The TV did not return its inputs. Try refreshing the connection."
     Problem.SWITCH -> "Could not switch inputs. Check the device and try again."
+    Problem.SWITCH_TIMEOUT -> "The TV did not confirm the input change. Check the TV and try again."
     Problem.TIMEOUT -> "The TV did not confirm the change. Press OK to return."
     Problem.SCREEN_OFF -> "Could not turn off the screen. Try pairing again in Settings."
     Problem.SCREEN_ON -> "Could not wake the screen. Press OK to retry or use the LG remote."

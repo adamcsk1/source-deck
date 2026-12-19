@@ -1050,6 +1050,78 @@ class DeckTest {
         assertEquals(stick.id, state.active)
     }
 
+    @Test fun foregroundConfirmsFireTvCardBeforeTimeoutWithoutSwitchReply() = runTest {
+        ready()
+        inject(away)
+        deck.select(stick.id)
+        advanceTimeBy(7_999)
+        inject(home)
+        advanceTimeBy(2)
+        assertEquals(stick.id, state.active)
+        assertNull(state.problem)
+        assertFalse(state.hasDialog)
+        deck.select(game.id)
+        assertEquals(listOf(stick.id, game.id), link.switches)
+    }
+
+    @Test fun lateForegroundClearsCardTimeoutWithoutOfferingReturn() = runTest {
+        ready()
+        inject(away)
+        deck.select(stick.id)
+        advanceTimeBy(8_000)
+        runCurrent()
+        assertFalse(state.hasDialog)
+        assertEquals(Problem.SWITCH_TIMEOUT, state.problem)
+        inject(Reply.Foreground("settings"))
+        assertEquals(Problem.SWITCH_TIMEOUT, state.problem)
+        inject(home)
+        assertEquals(stick.id, state.active)
+        assertNull(state.problem)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun lateHomeCardAcknowledgementClearsOnlyItsOwnTimeout() = runTest {
+        ready()
+        inject(away)
+        deck.select(stick.id)
+        advanceTimeBy(8_001)
+        inject(Reply.Switched("switch-1"))
+        assertEquals(stick.id, state.active)
+        assertNull(state.problem)
+        inject(away)
+        deck.select(stick.id)
+        advanceTimeBy(8_001)
+        deck.select(av.id)
+        inject(Reply.Switched("switch-2"))
+        assertEquals(game.id, state.active)
+        assertEquals(av.id, state.away)
+        assertEquals(listOf(stick.id, stick.id, av.id), link.switches)
+    }
+
+    @Test fun staleHomeBeforeCardPressCannotConfirmNewSwitch() = runTest {
+        ready()
+        inject(away)
+        advanceTimeBy(100)
+        deck.select(stick.id)
+        inject(home.copy(receivedAt = 99), away)
+        advanceTimeBy(8_001)
+        assertEquals(Problem.SWITCH_TIMEOUT, state.problem)
+        inject(home)
+        assertNull(state.problem)
+    }
+
+    @Test fun laterListCanConfirmHomeCardWithoutAnotherForeground() = runTest {
+        ready()
+        inject(away)
+        deck.select(stick.id)
+        inject(Reply.Foreground("new.stick"))
+        advanceTimeBy(8_001)
+        assertEquals(Problem.SWITCH_TIMEOUT, state.problem)
+        inject(Reply.Sources(listOf(game, stick.copy(appId = "new.stick"))))
+        assertEquals(stick.id, state.active)
+        assertNull(state.problem)
+    }
+
     @Test fun outgoingRejectionDismissesButRejectedReturnCanBeRetried() = runTest {
         ready()
         deck.select(game.id)

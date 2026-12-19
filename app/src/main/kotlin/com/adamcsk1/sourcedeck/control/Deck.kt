@@ -29,7 +29,8 @@ enum class StorageFailure { LOAD, SAVE, DELETE }
 enum class Discovery { LOADING, CURRENT, FAILED }
 
 enum class Problem {
-    ADDRESS, UNREACHABLE, CERTIFICATE, PAIRING, PROTOCOL, INPUTS, SWITCH, TIMEOUT, SCREEN_OFF, SCREEN_ON, SCREEN_TIMEOUT
+    ADDRESS, UNREACHABLE, CERTIFICATE, PAIRING, PROTOCOL, INPUTS, SWITCH, SWITCH_TIMEOUT, TIMEOUT,
+    SCREEN_OFF, SCREEN_ON, SCREEN_TIMEOUT
 }
 
 private fun IOException.connectionProblem(): Problem {
@@ -44,7 +45,7 @@ private fun IOException.connectionProblem(): Problem {
 }
 
 private sealed interface Operation {
-    data class Switch(val target: String) : Operation
+    data class Switch(val target: String, val selectedAt: Long) : Operation
     data class Return(val home: String) : Operation
     data object ScreenOff : Operation
     data object ScreenOn : Operation
@@ -500,6 +501,7 @@ class Deck(
                 else screen.active?.takeIf { id -> inputs.any { it.id == id } }
             screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
         }
+        confirmHomeCard()
         if (foregroundReports.isNotEmpty()) resolveReturn()
         else if (remapping && screen.active != null && screen.recovery is Recovery.Return) {
             // A second list can disambiguate the latest foreground app.
@@ -513,6 +515,7 @@ class Deck(
         foreground = reply
         val observed = screen.knownInputs.foreground(appId)?.id
         screen = screen.copy(active = observed.takeIf { screen.discovery == Discovery.CURRENT })
+        confirmHomeCard()
         val action = trackedRecovery(receivedAt) as? Recovery.Return ?: return
         if (appId == null) return
         val attempt = pending
@@ -646,6 +649,13 @@ class Deck(
         if (screen.storageFailure == StorageFailure.SAVE) save(screen.profile)
     }
 
+    private fun confirmHomeCard() {
+        val attempt = pending ?: return
+        val selection = attempt.operation as? Operation.Switch ?: return
+        if (screen.hasDialog || screen.active != selection.target) return
+        if ((foreground?.receivedAt ?: nowMillis()) >= selection.selectedAt) attempt.request?.let(::complete)
+    }
+
     fun select(id: String) {
         if (!storage.canDepart) return
         val home = screen.home ?: return
@@ -655,7 +665,7 @@ class Deck(
             if (!screen.recoveryStored) return
             screen = screen.copy(recovery = Recovery.Return(id, home))
         }
-        send(Pending(Operation.Switch(id)))
+        send(Pending(Operation.Switch(id, nowMillis())))
     }
 
     fun returnToFireTV() {
@@ -723,6 +733,12 @@ class Deck(
                 screen = screen.copy(phase = Phase.OFFLINE, repairingWake = true, problem = Problem.SCREEN_TIMEOUT)
                 return@launch
             }
+            // Selecting the Fire TV card has no Return dialog and must not block another card.
+            if (operation is Operation.Switch && !screen.hasDialog) {
+                pending = attempt.copy(successOnly = true)
+                screen = screen.copy(problem = Problem.SWITCH_TIMEOUT)
+                return@launch
+            }
             pending = if (attempt.restoring) pending?.copy(timedOut = true) else null
             screen = screen.copy(problem = if (screen.wakeDialog) Problem.SCREEN_TIMEOUT else Problem.TIMEOUT)
         }
@@ -743,7 +759,9 @@ class Deck(
         // A delayed input list must not reapply a foreground observation from before this switch.
         if (operation is Operation.Switch || operation is Operation.Return) foreground = null
         screen = when (operation) {
-            is Operation.Switch -> screen.copy(active = operation.target)
+            is Operation.Switch -> screen.copy(
+                active = operation.target, problem = screen.problem.takeUnless { it == Problem.SWITCH_TIMEOUT },
+            )
             is Operation.Return -> screen.copy(active = operation.home, recovery = null, problem = null)
             Operation.ScreenOff -> screen
             Operation.ScreenOn -> screen.copy(recovery = null, problem = null)
