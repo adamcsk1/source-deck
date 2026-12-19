@@ -1111,6 +1111,48 @@ class DeckTest {
         assertTrue(link.switches.isEmpty())
     }
 
+    @Test fun overlayFloodCannotReopenManualReturnAfterDiscoveryFailure() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away, home, Reply.Rejected(WebOs.INPUTS))
+        assertFalse(state.hasDialog)
+        repeat(100) {
+            inject(Reply.Foreground("overlay.$it"))
+            assertFalse("Overlay $it reopened Return", state.hasDialog)
+        }
+        inject(sources)
+        deck.returnToFireTV()
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun overlayFloodCannotEraseTimelyDepartureAfterRejection() = runTest {
+        reconnectAfterRejection()
+        inject(Reply.Foreground(av.appId), away)
+        advanceTimeBy(8_001)
+        repeat(100) {
+            inject(Reply.Foreground("overlay.$it"))
+            assertEquals(game.id, state.away)
+        }
+        inject(sources)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun repeatingOverlaysPreserveUnmappedDepartureAndLaterHome() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, home, Reply.Foreground("new.console"))
+        repeat(100) { inject(Reply.Foreground("settings"), Reply.Foreground("launcher")) }
+        inject(home, Reply.Sources(listOf(game.copy(appId = "new.console"), stick)))
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+    }
+
     @Test fun freshAmbiguousPortListSupersedesPreviousReturnMapping() = runTest {
         ready()
         deck.select(game.id)

@@ -65,7 +65,7 @@ private data class RejectedSwitch(val action: Recovery.Return, val expiresAt: Lo
         action.takeIf { receivedAt < expiresAt && input == it.away && home == it.home }
 }
 
-private data class ForegroundReport(val appId: String, val receivedAt: Long)
+private data class ForegroundReport(val appId: String, val receivedAt: Long, val cachedInput: String?)
 
 data class DeckState(
     val profile: Profile = Profile(),
@@ -137,7 +137,7 @@ class Deck(
     private var connection: Job? = null
     private var link: TvLink? = null
     private var foreground: Reply.Foreground? = null
-    private val foregroundReports = ArrayDeque<ForegroundReport>()
+    private val foregroundReports = mutableListOf<ForegroundReport>()
     private var returnBeforeFallback: Recovery.Return? = null
     private var legacyPanel = false
     private var wakeFailures = 0
@@ -467,15 +467,34 @@ class Deck(
         foreground = reply
         val observed = screen.knownInputs.foreground(appId)?.id
         screen = screen.copy(active = observed.takeIf { screen.discovery == Discovery.CURRENT })
-        if (appId == null || trackedRecovery(receivedAt) !is Recovery.Return) return
-        if (foregroundReports.lastOrNull()?.appId != appId) {
-            if (foregroundReports.size == MAX_FOREGROUND_REPORTS) foregroundReports.removeFirst()
-            foregroundReports.addLast(ForegroundReport(appId, receivedAt))
-        }
+        val action = trackedRecovery(receivedAt) as? Recovery.Return ?: return
+        if (appId == null) return
+        rememberForeground(ForegroundReport(appId, receivedAt, observed), action)
         if (screen.discovery != Discovery.LOADING) return resolveReturn()
         // Offer blind Return immediately, but wait for the refreshed list to confirm departure.
         val provisional = rejectedSwitch?.match(observed, screen.profile.home, receivedAt) ?: return
         screen = screen.copy(recovery = provisional, problem = null)
+    }
+
+    private fun rememberForeground(report: ForegroundReport, action: Recovery.Return) {
+        val reports = foregroundReports
+        if (reports.lastOrNull()?.appId == report.appId) return
+        // Only the first occurrence can establish the earliest departure, and the last can prove return.
+        val first = reports.indexOfFirst { it.appId == report.appId }
+        if (first >= 0) {
+            val last = reports.indexOfLast { it.appId == report.appId }
+            if (last != first) reports.removeAt(last)
+        }
+        if (reports.size == MAX_FOREGROUND_REPORTS) {
+            // Even a stream of distinct overlays must not reverse the cached decision.
+            val departure = reports.firstOrNull {
+                if (rejectedSwitch != null) it.cachedInput == action.away
+                else it.cachedInput != null && it.cachedInput != action.home
+            }
+            val home = reports.lastOrNull { it.cachedInput == action.home }
+            reports.removeAt(reports.indexOfFirst { it !== departure && it !== home && it !== reports.first() })
+        }
+        reports += report
     }
 
     private fun resolveReturn() {
@@ -485,7 +504,8 @@ class Deck(
         var action = if (rejected == null) returnBeforeFallback ?: screen.recovery as? Recovery.Return else null
         if (!current) returnBeforeFallback = action
         for (report in foregroundReports) {
-            val input = screen.knownInputs.foreground(report.appId)?.id ?: continue
+            val input = if (current) screen.knownInputs.foreground(report.appId)?.id else report.cachedInput
+            if (input == null) continue
             if (action == null) action = rejected?.match(input, screen.profile.home, report.receivedAt) ?: continue
             if (input != action.home) action = action.copy(departed = true)
             else if (action.departed) {
