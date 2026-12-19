@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.Closeable
+import java.util.concurrent.ConcurrentHashMap
 
 class Pairing(val fingerprint: String, val key: String)
 
@@ -29,6 +30,7 @@ abstract class ProfileStore(private val file: Access = Access()) {
     class Access {
         internal val lock = Mutex()
         internal val revision = MutableStateFlow<Revision?>(null)
+        internal val changingRecovery = ConcurrentHashMap.newKeySet<Session>()
     }
 
     protected abstract suspend fun read(): Profile
@@ -37,6 +39,12 @@ abstract class ProfileStore(private val file: Access = Access()) {
     inner class Session {
         private var loaded = file.revision.value
         val current get() = loaded === file.revision.value
+        val canDepart get() = file.changingRecovery.isEmpty() && current
+
+        // Reserve before queuing a write, including time spent waiting for an earlier card save.
+        fun setChangingRecovery(changing: Boolean) {
+            if (changing) file.changingRecovery.add(this) else file.changingRecovery.remove(this)
+        }
 
         suspend fun watch(invalidate: () -> Unit) {
             file.revision.collect { if (!current) invalidate() }

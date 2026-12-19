@@ -1212,6 +1212,69 @@ class DeckTest {
         assertEquals(Profile(), store.saved)
     }
 
+    @Test fun pendingForgetBlocksOtherControllersBeforeAndDuringDeletion() = runTest {
+        ready()
+        val original = deck
+        val firstLink = link
+        start()
+        inject(registered, home, sources)
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        deck.forget(address)
+        original.turnScreenOff()
+        runCurrent()
+        assertEquals(Phase.FORGETTING, state.phase)
+        original.select(game.id)
+        original.turnScreenOff()
+        val duringDelete = original.state.value
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(duringDelete.hasDialog)
+        assertEquals(2, firstLink.commands.size)
+        assertEquals(Phase.STALE, original.state.value.phase)
+        assertEquals(Profile(), store.saved)
+    }
+
+    @Test fun failedConcurrentPortChangeReleasesDepartureGuard() = runTest {
+        ready()
+        val original = deck
+        val firstLink = link
+        start()
+        inject(registered, home, sources)
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        deck.chooseHome(game.id)
+        runCurrent()
+        original.select(game.id)
+        store.broken = true
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(firstLink.switches.isEmpty())
+        assertEquals(StorageFailure.SAVE, state.storageFailure)
+        original.turnScreenOff()
+        assertTrue(original.state.value.wakeDialog)
+        assertTrue(firstLink.commands.last().getString("uri").endsWith("turnOffScreen"))
+    }
+
+    @Test fun pendingForgetAlsoBlocksLegacyScreenOffFallback() = runTest {
+        ready()
+        val original = deck
+        val firstLink = link
+        start()
+        inject(registered, home, sources)
+        original.turnScreenOff()
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        deck.forget(address)
+        runCurrent()
+        firstLink.replies.trySend(Reply.Rejected("screen-1", missingService = true))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(3, firstLink.commands.size)
+        assertEquals(Profile(), store.saved)
+    }
+
     @Test fun originalAddressAfterFailedReplacementReloadsItsPinAndCards() = runTest {
         ready()
         deck.customize(game.id, Customization("Original"))

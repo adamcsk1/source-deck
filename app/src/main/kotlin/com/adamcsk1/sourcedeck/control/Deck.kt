@@ -73,6 +73,7 @@ data class DeckState(
     val away get() = (recovery as? Recovery.Return)?.away
     val wakeDialog get() = recovery is Recovery.Wake
     val hasDialog get() = recovery != null
+    internal val changingRecovery get() = savingRecovery || phase == Phase.FORGETTING
     val recoveryStored get() = stored.pairing != null && !savingRecovery && profile.sameRecovery(stored)
     val savedAddress get() = stored.address.ifEmpty { null }
     val canForget get() = !hasDialog && recoveryStored && address == savedAddress
@@ -97,6 +98,9 @@ class Deck(
     private var screen: DeckState
         get() = mutable.value
         set(value) {
+            if (value.changingRecovery != mutable.value.changingRecovery) {
+                storage.setChangingRecovery(value.changingRecovery)
+            }
             if (value.recovery != mutable.value.recovery) {
                 savedRecovery.value = value.recovery?.let { SavedRecovery.capture(value.profile, it) }
             }
@@ -157,7 +161,7 @@ class Deck(
                     )
                 }
             }
-        }
+        }.invokeOnCompletion { storage.setChangingRecovery(false) }
         load()
     }
 
@@ -434,7 +438,7 @@ class Deck(
     }
 
     fun select(id: String) {
-        if (!storage.current) return
+        if (!storage.canDepart) return
         val home = screen.home ?: return
         if (screen.phase != Phase.READY || screen.hasDialog || pending != null) return
         if (id == screen.active || screen.inputs.none { it.id == id }) return
@@ -451,7 +455,7 @@ class Deck(
     }
 
     fun turnScreenOff() {
-        if (!storage.current) return
+        if (!storage.canDepart) return
         if (screen.phase != Phase.READY || screen.home == null || !screen.recoveryStored || screen.hasDialog || pending != null) return
         wakeFailures = 0
         screen = screen.copy(recovery = Recovery.Wake(legacyPanel))
@@ -535,7 +539,7 @@ class Deck(
 
     private fun reject(reply: Reply.Rejected, sent: Boolean = true): Problem? {
         val attempt = pending?.takeIf { it.request == reply.request } ?: return null
-        if (screen.wakeDialog && reply.missingService && !legacyPanel) {
+        if (screen.wakeDialog && reply.missingService && !legacyPanel && (attempt.restoring || storage.canDepart)) {
             legacyPanel = true
             screen = screen.copy(recovery = Recovery.Wake(true))
             send(attempt.operation, attempt.retriesLeft)
