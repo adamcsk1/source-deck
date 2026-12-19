@@ -51,13 +51,15 @@ private sealed interface Operation {
     data object ScreenOn : Operation
 }
 
+private enum class InputAfterHome { NONE, UNRESOLVED, CONFIRMED }
+
 private data class Pending(
     val operation: Operation,
     val replayUntil: Long? = null,
     val request: String? = null,
     val timedOut: Boolean = false,
     val retriesLeft: Int = MAX_RETRIES,
-    val manualChange: Boolean = false,
+    val afterHome: InputAfterHome = InputAfterHome.NONE,
     val successOnly: Boolean = false,
 ) {
     val restoring get() = replayUntil != null
@@ -375,7 +377,7 @@ class Deck(
         ackTimeout?.cancel()
         // Only replay an explicit OK to restore, never a switch away or a screen-off request.
         pending = unexpired?.takeIf {
-            it.restoring && it.retriesLeft > 0 && !it.manualChange
+            it.restoring && it.retriesLeft > 0 && it.afterHome != InputAfterHome.CONFIRMED
         }?.copy(request = null)
     }
 
@@ -510,8 +512,11 @@ class Deck(
             // An older mapping may veto an automatic switch, never confirm one.
             val action = trackedRecovery() as? Recovery.Return
             if (action != null) retainReplayGuard(inputs, action)
-            val active = if (foreground != null) inputs.foreground(foreground?.appId)?.id
-                else screen.active?.takeIf { id -> inputs.any { it.id == id } }
+            val app = foreground?.appId
+            // Until a later app maps to a port, keep the acknowledged input if it still exists.
+            val active = inputs.foreground(app)?.id ?: screen.active?.takeIf { id ->
+                screen.knownInputs.foreground(app) == null && inputs.any { it.id == id }
+            }
             screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
         }
         confirmHomeCard()
@@ -549,20 +554,27 @@ class Deck(
     private fun guardReturnReplay(refreshed: List<Input>? = null) {
         val attempt = pending ?: return
         val operation = attempt.operation as? Operation.Return ?: return
-        if (attempt.manualChange) return
+        if (attempt.afterHome == InputAfterHome.CONFIRMED) return
         // A late list may identify an earlier report. Only a change *after* home vetoes retries.
         var departed = (rejectedSwitch?.action ?: returnBeforeFallback ?: screen.recovery as? Recovery.Return)?.departed == true
         var home = false
+        var afterHome = InputAfterHome.NONE
         for (report in foregroundReports) {
-            val input = refreshed?.foreground(report.appId)?.id ?: report.guardInput() ?: continue
-            if (input != operation.home) {
-                if (home) {
-                    pending = attempt.copy(manualChange = true)
-                    return
+            val input = refreshed?.foreground(report.appId)?.id ?: report.guardInput()
+            when {
+                input == null -> if (home) afterHome = InputAfterHome.UNRESOLVED
+                input == operation.home -> {
+                    if (departed && !report.beforeReturn) home = true
+                    afterHome = InputAfterHome.NONE
                 }
-                departed = true
-            } else if (departed && !report.beforeReturn) home = true
+                home -> {
+                    afterHome = InputAfterHome.CONFIRMED
+                    break
+                }
+                else -> departed = true
+            }
         }
+        if (afterHome != attempt.afterHome) pending = attempt.copy(afterHome = afterHome)
     }
 
     private fun rememberForeground(report: ForegroundReport, action: Recovery.Return) {
@@ -790,10 +802,12 @@ class Deck(
     private fun complete(request: String) {
         val attempt = pending?.takeIf { it.request == request } ?: return
         clearPending()
-        if (attempt.manualChange) return dismissReturn()
+        if (attempt.afterHome == InputAfterHome.CONFIRMED) return dismissReturn()
         val operation = attempt.operation
-        // A delayed input list must not reapply a foreground observation from before this switch.
-        if (operation is Operation.Switch || operation is Operation.Return) foreground = null
+        // Only a newer app seen after returning home can still change the acknowledged port.
+        if (operation is Operation.Switch || operation is Operation.Return && attempt.afterHome == InputAfterHome.NONE) {
+            foreground = null
+        }
         screen = when (operation) {
             is Operation.Switch -> screen.copy(
                 active = operation.target, problem = screen.problem.takeUnless { it == Problem.SWITCH_TIMEOUT },

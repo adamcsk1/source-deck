@@ -702,6 +702,42 @@ class DeckTest {
         assertNull(recovery.value)
     }
 
+    @Test fun newPortDiscoveredAfterReturnSuccessBecomesActive() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Foreground(pc.appId), Reply.Switched("switch-2"))
+        assertNull(recovery.value)
+        inject(Reply.Sources(listOf(game, stick, pc)))
+        assertEquals(pc.id, state.active)
+        assertFalse(state.hasDialog)
+        deck.select(stick.id)
+        assertEquals(listOf(stick.id, stick.id), link.switches)
+    }
+
+    @Test fun unresolvedAppAfterReturnSurvivesPartialListUntilIdentified() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Foreground(pc.appId), Reply.Switched("switch-2"), sources)
+        assertEquals(stick.id, state.active)
+        inject(Reply.Sources(listOf(game, stick, pc)))
+        assertEquals(pc.id, state.active)
+        assertNull(state.problem)
+    }
+
+    @Test fun unknownAppBeforeHomeCannotOverrideConfirmedReturn() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Foreground(pc.appId), Reply.Switched("switch-2"))
+        inject(Reply.Sources(listOf(game, stick, pc)))
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun newerForegroundSupersedesUnknownAppAfterReturnSuccess() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Foreground(pc.appId), Reply.Switched("switch-2"), away)
+        inject(Reply.Sources(listOf(game, stick, pc)))
+        assertEquals(game.id, state.active)
+        assertNull(recovery.value)
+    }
+
     @Test fun newlyIdentifiedPortBeforeHomeDoesNotVetoRetry() = runTest {
         returnDuringDiscovery()
         inject(Reply.Foreground(pc.appId), home, Reply.Foreground("settings"))
