@@ -797,6 +797,26 @@ class DeckTest {
         assertEquals(listOf(stick.id), link.switches)
     }
 
+    @Test fun mainThreadDelayCannotDisqualifyTimelyForeground() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-1", receivedAt = 0))
+        advanceTimeBy(2_020)
+        inject(away.copy(receivedAt = 1_999))
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+    }
+
+    @Test fun delayedRejectionHandlingCannotExtendWindow() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(30)
+        inject(Reply.Rejected("switch-1", receivedAt = 0))
+        advanceTimeBy(1_971)
+        inject(away.copy(receivedAt = 2_001))
+        assertEquals(game.id, state.active)
+        assertFalse(state.hasDialog)
+    }
+
     @Test fun delayedListCannotQualifyDepartureReportedAtRejectionDeadline() = runTest {
         reconnectAfterRejection()
         inject(Reply.Foreground(av.appId))

@@ -136,7 +136,7 @@ class Deck(
     private val saves = Channel<Profile>(Channel.CONFLATED)
     private var connection: Job? = null
     private var link: TvLink? = null
-    private var foreground: String? = null
+    private var foreground: Reply.Foreground? = null
     private val foregroundReports = ArrayDeque<ForegroundReport>()
     private var returnBeforeFallback: Recovery.Return? = null
     private var legacyPanel = false
@@ -393,7 +393,7 @@ class Deck(
         try {
             for (reply in socket.replies) {
                 when (reply) {
-                    is Reply.Foreground -> acceptForeground(reply.appId)
+                    is Reply.Foreground -> acceptForeground(reply)
                     is Reply.Sources -> {
                         refresh?.cancel()
                         finishDiscovery(reply.inputs)
@@ -427,7 +427,7 @@ class Deck(
                     is Reply.Sources -> inputs = reply.inputs
                     is Reply.Foreground -> {
                         if (initial == null) initial = reply
-                        foreground = reply.appId
+                        foreground = reply
                     }
                     is Reply.Rejected -> when (reply.request) {
                         WebOs.INPUTS -> return@withTimeoutOrNull
@@ -450,20 +450,21 @@ class Deck(
     private fun finishDiscovery(inputs: List<Input>?) {
         val remapping = screen.discovery == Discovery.CURRENT && screen.active == null
         screen = if (inputs == null) screen.copy(discovery = Discovery.FAILED) else {
-            val active = if (foreground != null) inputs.foreground(foreground)?.id
+            val active = if (foreground != null) inputs.foreground(foreground?.appId)?.id
                 else screen.active?.takeIf { id -> inputs.any { it.id == id } }
             screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
         }
         if (foregroundReports.isNotEmpty()) resolveReturn()
         else if (remapping && screen.active != null && screen.recovery is Recovery.Return) {
             // A second list can disambiguate the latest foreground app.
-            acceptForeground(foreground)
+            foreground?.let(::acceptForeground)
         }
     }
 
-    private fun acceptForeground(appId: String?) {
-        val receivedAt = nowMillis()
-        foreground = appId
+    private fun acceptForeground(reply: Reply.Foreground) {
+        val receivedAt = reply.receivedAt ?: nowMillis()
+        val appId = reply.appId
+        foreground = reply
         val observed = screen.knownInputs.foreground(appId)?.id
         screen = screen.copy(active = observed.takeIf { screen.discovery == Discovery.CURRENT })
         if (appId == null || trackedRecovery(receivedAt) !is Recovery.Return) return
@@ -646,7 +647,7 @@ class Deck(
                 val action = screen.recovery as? Recovery.Return
                 if (sent && action != null && !action.departed) {
                     // webOS may announce the actual departure just after rejecting the switch.
-                    rejectedSwitch = RejectedSwitch(action, nowMillis() + REJECTION_WINDOW)
+                    rejectedSwitch = RejectedSwitch(action, (reply.receivedAt ?: nowMillis()) + REJECTION_WINDOW)
                 }
                 screen.copy(recovery = action?.takeIf { it.departed }, problem = Problem.SWITCH)
             }

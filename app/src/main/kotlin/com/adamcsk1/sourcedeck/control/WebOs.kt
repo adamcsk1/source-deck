@@ -12,10 +12,10 @@ sealed interface Reply {
     data object Prompt : Reply
     data class Registered(val key: String?) : Reply
     data class Sources(val inputs: List<Input>) : Reply
-    data class Foreground(val appId: String?) : Reply
+    data class Foreground(val appId: String?, val receivedAt: Long? = null) : Reply
     data class Switched(val request: String) : Reply
     data class ScreenChanged(val request: String) : Reply
-    data class Rejected(val request: String, val missingService: Boolean = false) : Reply
+    data class Rejected(val request: String, val missingService: Boolean = false, val receivedAt: Long? = null) : Reply
 }
 
 object WebOs {
@@ -64,7 +64,7 @@ object WebOs {
         .put("type", if (subscribe) "subscribe" else "request")
         .put("id", id).put("uri", "ssap://$path").put("payload", payload).toString()
 
-    fun parse(text: String): Reply? {
+    fun parse(text: String, receivedAt: Long? = null): Reply? {
         if (text.length > MAX_MESSAGE_BYTES || text.utf8Size() > MAX_MESSAGE_BYTES) {
             throw ProtocolException("TV response exceeds protocol limits")
         }
@@ -96,7 +96,7 @@ object WebOs {
         }
         val result = payload?.opt("returnValue")
         if (type == "error" || result == false) {
-            return Reply.Rejected(id, missingService = message.optString("error").startsWith("404 "))
+            return Reply.Rejected(id, missingService = message.optString("error").startsWith("404 "), receivedAt = receivedAt)
         }
         if (payload == null) return null
         if (payload.has("returnValue") && result !is Boolean) {
@@ -108,7 +108,7 @@ object WebOs {
             INPUTS -> payload.optJSONArray("devices")?.takeIf { it.length() <= MAX_DEVICES }
                 ?.let { Reply.Sources(decodeInputs(it)) }
                 ?: Reply.Rejected(id)
-            FOREGROUND -> Reply.Foreground(payload.appId())
+            FOREGROUND -> Reply.Foreground(payload.appId(), receivedAt)
             else -> when {
                 result != true -> null
                 id.startsWith("switch-") -> Reply.Switched(id)

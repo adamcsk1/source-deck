@@ -1,6 +1,7 @@
 package com.adamcsk1.sourcedeck.network
 
 import android.annotation.SuppressLint
+import android.os.SystemClock
 import com.adamcsk1.sourcedeck.control.*
 import kotlinx.coroutines.channels.Channel
 import okhttp3.OkHttpClient
@@ -64,6 +65,7 @@ class WebOsSocket internal constructor(
     private val expectedPin: String?,
     private val key: String?,
     port: Int = 3001,
+    private val nowMillis: () -> Long = SystemClock::elapsedRealtime,
 ) : WebSocketListener(), TvLink {
     private val tls: WebSocketTls
     override val replies = Channel<Reply>(16)
@@ -98,9 +100,10 @@ class WebOsSocket internal constructor(
 
     override fun onMessage(webSocket: WebSocket, text: String) {
         if (expectedPin == null) return
+        val receivedAt = nowMillis()
         tls.resetReadBudget()
         try {
-            val reply = WebOs.parse(text) ?: return
+            val reply = WebOs.parse(text, receivedAt) ?: return
             if (!replies.trySend(reply).isSuccess) throw ProtocolException("TV response queue full")
         } catch (error: ProtocolException) {
             replies.close(error)
