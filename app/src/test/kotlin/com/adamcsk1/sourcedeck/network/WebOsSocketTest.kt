@@ -41,7 +41,10 @@ class WebOsSocketTest {
                     val packet = JSONObject(text)
                     messages.add(packet)
                     when (packet.getString("type")) {
-                        "register" -> webSocket.send("""{"type":"registered","payload":{"client-key":"new"}}""")
+                        "register" -> {
+                            webSocket.send("""{"type":"response","id":"pair","payload":{"returnValue":true}}""")
+                            webSocket.send("""{"type":"registered","payload":{"client-key":"new"}}""")
+                        }
                         "request" -> onRequest(webSocket)
                     }
                 }
@@ -134,7 +137,7 @@ class WebOsSocketTest {
     @Test fun reconnectOnlyDisclosesKeyToPairedCertificate() = runBlocking {
         tv().use { server ->
             WebOsSocket("127.0.0.1", pin, "stored", server.port).use { client ->
-                withTimeout(5_000) { client.replies.receive() }
+                assertEquals(Reply.Registered("new"), withTimeout(5_000) { client.replies.receive() })
                 assertEquals("stored", messages.take().getJSONObject("payload").getString("client-key"))
             }
         }

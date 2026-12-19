@@ -78,8 +78,15 @@ class WebOsTest {
         assertEquals(Reply.Rejected("inputs"), response("inputs", "{}"))
     }
 
-    @Test fun handlesPairingActivityAndCorrelatedSwitchResults() {
+    @Test fun onlyExplicitPairingPromptsRequireRemoteApproval() {
+        assertNull(response("pair", """{"returnValue":true}"""))
+        assertNull(response("pair", "{}"))
         assertEquals(Reply.Prompt, response("pair", """{"pairingType":"PROMPT"}"""))
+        assertEquals(Reply.Prompt, response("pair", """{"returnValue":true,"pairingType":"PROMPT"}"""))
+        assertEquals(Reply.Rejected("pair"), response("pair", """{"returnValue":false,"pairingType":"PROMPT"}"""))
+    }
+
+    @Test fun handlesPairingActivityAndCorrelatedSwitchResults() {
         assertEquals(Reply.Registered("abc"), WebOs.parse("""{"type":"registered","payload":{"client-key":"abc"}}"""))
         assertEquals(Reply.Foreground("lg.app"), response("foreground", """{"appId":"lg.app"}"""))
         assertEquals(Reply.Foreground(null), response("foreground", "{}"))

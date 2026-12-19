@@ -104,7 +104,7 @@ object WebOs {
             return if (id == INPUTS || id == FOREGROUND || id == REGISTER) Reply.Rejected(id) else null
         }
         return when (id) {
-            REGISTER -> Reply.Prompt
+            REGISTER -> if (payload.opt("pairingType") == "PROMPT") Reply.Prompt else null
             INPUTS -> payload.optJSONArray("devices")?.takeIf { it.length() <= MAX_DEVICES }
                 ?.let { Reply.Sources(decodeInputs(it)) }
                 ?: Reply.Rejected(id)
