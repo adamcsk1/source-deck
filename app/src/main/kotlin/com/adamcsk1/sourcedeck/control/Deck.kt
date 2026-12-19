@@ -593,7 +593,6 @@ class Deck(
         if (!current) returnBeforeFallback = action
         var unresolved = -1
         var beforeUnresolved: Recovery.Return? = null
-        var returned = false
         for ((index, report) in foregroundReports.withIndex()) {
             val input = if (current) screen.knownInputs.foreground(report.appId)?.id else report.cachedInput
             if (input == null) {
@@ -607,19 +606,14 @@ class Deck(
                 action = rejected?.match(input, screen.profile.home, report.receivedAt) ?: continue
                 unresolved = -1
             }
-            if (input != action.home) {
-                action = action.copy(departed = true)
-                returned = false
-            } else if (action.departed) {
-                // Before OK, only the last known port matters. It cannot confirm a newer command.
-                returned = !report.beforeReturn || pending?.operation !is Operation.Return
-                if (!report.beforeReturn) break
+            if (input != action.home) action = action.copy(departed = true)
+            else if (action.departed) {
+                // A later unresolved app may be another input, even if this list omits its port.
+                if (report.beforeReturn && (index != foregroundReports.lastIndex || pending?.operation is Operation.Return)) continue
+                if (current) cancelReturn()
+                else if (activeCommand?.operation !is Operation.Return) dismissReturn()
+                return
             }
-        }
-        if (returned) {
-            if (current) cancelReturn()
-            else if (activeCommand?.operation !is Operation.Return) dismissReturn()
-            return
         }
         if (current) {
             if (action != null) rejectedSwitch = null

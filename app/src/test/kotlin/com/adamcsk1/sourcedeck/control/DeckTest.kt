@@ -871,6 +871,31 @@ class DeckTest {
         assertFalse(state.hasDialog)
     }
 
+    @Test fun rejectedReturnSurvivesListOmittingLatestPreOkPort() = runTest {
+        returnAfterManualSelection()
+        inject(Reply.Rejected("switch-2"), Reply.Sources(listOf(game, stick)))
+        assertEquals(Problem.SWITCH, state.problem)
+        assertEquals(game.id, state.away)
+        inject(sources)
+        assertEquals(av.id, state.active)
+        assertEquals(Problem.SWITCH, state.problem)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id, stick.id), link.switches)
+    }
+
+    @Test fun unknownPreOkPortKeepsReturnFailureAcrossDiscoveryTimeout() = runTest {
+        reconnectWithCachedHome()
+        inject(Reply.Foreground(pc.appId))
+        deck.returnToFireTV()
+        inject(Reply.Rejected("switch-2"))
+        advanceTimeBy(8_001)
+        assertEquals(game.id, state.away)
+        assertEquals(Problem.SWITCH, state.problem)
+        inject(Reply.Sources(listOf(game, stick, pc)))
+        assertEquals(pc.id, state.active)
+        assertEquals(Problem.SWITCH, state.problem)
+    }
+
     @Test fun listAfterTaskRestoreKeepsRejectedReturnNewerThanManualSelection() = runTest {
         returnAfterManualSelection()
         inject(Reply.Rejected("switch-2"))
