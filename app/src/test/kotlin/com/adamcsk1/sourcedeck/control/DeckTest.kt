@@ -1684,6 +1684,41 @@ class DeckTest {
         assertTrue(firstLink.commands.last().getString("uri").endsWith("turnOffScreen"))
     }
 
+    @Test fun cardCommitJustBeforeScreenOffRejectionKeepsLegacyFallback() = runTest {
+        ready()
+        val editor = deck
+        val task = MutableStateFlow<SavedRecovery?>(null)
+        start(task)
+        inject(registered, home, sources)
+        deck.turnScreenOff()
+        editor.toggleDisconnected()
+        inject(Reply.Rejected("screen-1", missingService = true))
+        assertEquals(Phase.READY, state.phase)
+        assertFalse(state.profile.showDisconnected)
+        assertEquals(Recovery.Wake(true), task.value?.restore(store.saved))
+        assertEquals("ssap://com.webos.service.tv.power/turnOffScreen", link.commands.last().getString("uri"))
+        inject(Reply.ScreenChanged("screen-legacy-2"))
+        deck.turnScreenOn()
+        assertEquals("ssap://com.webos.service.tv.power/turnOnScreen", link.commands.last().getString("uri"))
+    }
+
+    @Test fun pendingPortSaveBlocksLegacyScreenOffFallback() = runTest {
+        ready()
+        val editor = deck
+        start(MutableStateFlow(null))
+        inject(registered, home, sources)
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        deck.turnScreenOff()
+        editor.chooseHome(game.id)
+        inject(Reply.Rejected("screen-1", missingService = true))
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(game.id, store.saved.home)
+        assertEquals(3, link.commands.size)
+        assertFalse(state.wakeDialog)
+    }
+
     @Test fun pendingForgetAlsoBlocksLegacyScreenOffFallback() = runTest {
         ready()
         val original = deck

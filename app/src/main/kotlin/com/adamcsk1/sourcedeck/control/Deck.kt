@@ -516,9 +516,11 @@ class Deck(
         restore(Operation.Return(recovery.home))
     }
 
+    private fun canTurnScreenOff() =
+        ensureCurrentProfile() && storage.canDepart && screen.home != null && screen.recoveryStored
+
     fun turnScreenOff() {
-        if (!storage.canDepart) return
-        if (screen.phase != Phase.READY || screen.home == null || !screen.recoveryStored || screen.hasDialog || pending != null) return
+        if (screen.phase != Phase.READY || screen.hasDialog || pending != null || !canTurnScreenOff()) return
         wakeFailures = 0
         send(Pending(Operation.ScreenOff))
     }
@@ -600,7 +602,7 @@ class Deck(
 
     private fun reject(reply: Reply.Rejected, sent: Boolean = true): Problem? {
         val attempt = unexpired?.takeIf { it.request == reply.request } ?: return null
-        if (screen.wakeDialog && reply.missingService && !legacyPanel && (attempt.restoring || storage.canDepart)) {
+        if (screen.wakeDialog && reply.missingService && !legacyPanel && (attempt.restoring || canTurnScreenOff())) {
             legacyPanel = true
             screen = screen.copy(recovery = Recovery.Wake(true))
             send(attempt)
