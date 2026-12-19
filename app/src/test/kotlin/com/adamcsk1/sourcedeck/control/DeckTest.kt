@@ -32,6 +32,7 @@ class DeckTest {
     private val home = Reply.Foreground(stick.appId)
     private val away = Reply.Foreground(game.appId)
     private val registered = Reply.Registered("saved")
+    private var peerFingerprint = "pin"
     private val store = Memory()
     private val recovery = MutableStateFlow<SavedRecovery?>(null)
     private val links = mutableListOf<Link>()
@@ -73,7 +74,7 @@ class DeckTest {
             Link(pin, key).apply {
                 if (pin == null) {
                     assertNull(key)
-                    replies.trySend(Reply.Certificate("pin"))
+                    replies.trySend(Reply.Certificate(peerFingerprint))
                 } else links.add(this)
             }
         }
@@ -1489,6 +1490,51 @@ class DeckTest {
         assertTrue(link.switches.isEmpty())
         deck.returnToFireTV()
         assertEquals(listOf(stick.id), link.switches)
+    }
+
+    private fun TestScope.reviewAfterCachedReturn(fingerprint: String = "pin") {
+        reconnectWithCachedHome()
+        advanceTimeBy(8_001)
+        link.close()
+        advanceTimeBy(2_001)
+        link.replies.close(SSLHandshakeException("handshake failed"))
+        runCurrent()
+        assertEquals(Problem.CERTIFICATE, state.problem)
+        assertFalse(state.hasDialog)
+        val connections = links.size
+        peerFingerprint = fingerprint
+        deck.reviewCertificate()
+        runCurrent()
+        assertEquals(Phase.VERIFYING, state.phase)
+        assertEquals(connections, links.size)
+        assertEquals(peerFingerprint, state.certificate)
+    }
+
+    @Test fun reviewingSameCertificateKeepsHiddenReturnButRequiresNewOk() = runTest {
+        reviewAfterCachedReturn()
+        deck.trustCertificate("wrong")
+        assertEquals(Phase.VERIFYING, state.phase)
+        deck.trustCertificate("pin")
+        runCurrent()
+        assertEquals("pin", link.pin)
+        assertNull(link.key)
+        inject(Reply.Prompt, Reply.Registered("renewed"), home, remapped)
+        assertEquals(game.id, state.away)
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun verifiedReplacementCannotInheritHiddenReturn() = runTest {
+        reviewAfterCachedReturn("replacement")
+        deck.trustCertificate(peerFingerprint)
+        runCurrent()
+        assertNull(link.key)
+        assertNull(recovery.value)
+        inject(registered, home, sources, away)
+        assertEquals(peerFingerprint, store.saved.pairing?.fingerprint)
+        assertFalse(state.hasDialog)
+        assertTrue(link.switches.isEmpty())
     }
 
     @Test fun discardFailedKeySaveRevalidatesHiddenReturnEvenAfterReadFailure() = runTest {

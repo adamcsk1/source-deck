@@ -309,8 +309,11 @@ class Deck(
         connection?.cancel()
         disconnect()
         if (key == null) {
-            val paired = pin?.let { pairedProfile(address, it) }
-            if (paired != null && savedRecovery.value?.forProfile(paired)?.evidence != null) {
+            // A probe only reads the certificate. Check the approved pin again before registration.
+            val reviewing = pin == null && address == screen.profile.address
+            if ((reviewing || pairedProfile(address, pin) != null) &&
+                savedRecovery.value?.forProfile(screen.profile)?.evidence != null
+            ) {
                 clearCommand()
             } else {
                 clearPending()
