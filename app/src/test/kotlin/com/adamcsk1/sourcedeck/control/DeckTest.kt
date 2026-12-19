@@ -592,6 +592,71 @@ class DeckTest {
         assertFalse(state.hasDialog)
     }
 
+    @Test fun missingHomeBetweenReturnAndManualChangeCannotRearmReplay() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Sources(listOf(game, av)), Reply.Foreground(av.appId))
+        assertEquals(av.id, state.active)
+        advanceTimeBy(45_998)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        inject(Reply.Foreground(av.appId), sources)
+        assertEquals(av.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+    }
+
+    @Test fun emptyListBeforeHomeCannotHideLaterManualInput() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Sources(emptyList()), home, Reply.Foreground(av.appId))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        inject(sources)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun incompleteListCannotEraseProvisionalDepartureFromReplayGuard() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Switched("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away, Reply.Sources(emptyList()))
+        deck.returnToFireTV()
+        inject(home, Reply.Foreground(av.appId))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        inject(sources)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun ambiguousHomeSurvivesOverlayAndTaskRestoreUntilVerified() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Sources(listOf(game.copy(appId = stick.appId), stick)), Reply.Foreground("settings"))
+        assertTrue(state.hasDialog)
+        val task = recreateTask()
+        inject(registered, Reply.Rejected(WebOs.INPUTS))
+        assertTrue(state.hasDialog)
+        inject(sources)
+        assertFalse(state.hasDialog)
+        assertNull(task.value)
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun incompleteListAndOverlayAloneDoNotVetoReplay() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Sources(emptyList()), home, Reply.Foreground("settings"))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
     @Test fun timeoutCannotRearmReturnAfterManualInputChange() = runTest {
         returnDuringDiscovery()
         inject(Reply.Rejected(WebOs.INPUTS), home, Reply.Foreground(av.appId))

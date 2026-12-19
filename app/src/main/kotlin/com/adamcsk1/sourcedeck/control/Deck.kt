@@ -136,6 +136,7 @@ class Deck(
     private var foreground: Reply.Foreground? = null
     private val foregroundReports = mutableListOf<ForegroundReport>()
     private var returnBeforeFallback: Recovery.Return? = null
+    private var replayGuardInputs = emptyList<Input>()
     private var legacyPanel = false
     private var wakeFailures = 0
     private var nextRequest = 0L
@@ -474,9 +475,17 @@ class Deck(
         return true
     }
 
+    private fun List<Input>.identifies(port: String) = foreground(find { it.id == port }?.appId)?.id == port
+
     private fun finishDiscovery(inputs: List<Input>?) {
         val remapping = screen.discovery == Discovery.CURRENT && screen.active == null
         screen = if (inputs == null) screen.copy(discovery = Discovery.FAILED) else {
+            // An older mapping may veto an automatic switch, never confirm one.
+            val action = trackedRecovery() as? Recovery.Return
+            if (action != null) {
+                if (inputs.identifies(action.home)) replayGuardInputs = emptyList()
+                else if (replayGuardInputs.isEmpty()) replayGuardInputs = screen.knownInputs
+            }
             val active = if (foreground != null) inputs.foreground(foreground?.appId)?.id
                 else screen.active?.takeIf { id -> inputs.any { it.id == id } }
             screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
@@ -497,14 +506,16 @@ class Deck(
         val action = trackedRecovery(receivedAt) as? Recovery.Return ?: return
         if (appId == null) return
         val attempt = pending
-        if (attempt?.operation is Operation.Return && observed != null && screen.discovery != Discovery.CURRENT &&
-            receivedAt >= checkNotNull(attempt.replayUntil) - RECOVERY_WINDOW
-        ) {
+        if (attempt?.operation is Operation.Return && receivedAt >= checkNotNull(attempt.replayUntil) - RECOVERY_WINDOW) {
             // A later input selection supersedes retries, but the live request can still be acknowledged.
-            if (observed == action.home) {
-                val departed = action.departed || foregroundReports.any { it.cachedInput != null && it.cachedInput != action.home }
+            val input = observed ?: replayGuardInputs.foreground(appId)?.id
+            if (input == action.home) {
+                val departed = action.departed || foregroundReports.any {
+                    val prior = it.cachedInput ?: replayGuardInputs.foreground(it.appId)?.id
+                    prior != null && prior != action.home
+                }
                 if (departed) pending = attempt.copy(homeReported = true)
-            } else if (attempt.homeReported) pending = attempt.copy(retriesLeft = 0)
+            } else if (input != null && attempt.homeReported) pending = attempt.copy(retriesLeft = 0)
         }
         rememberForeground(ForegroundReport(appId, receivedAt, observed), action)
         if (screen.discovery != Discovery.LOADING) return resolveReturn()
@@ -547,10 +558,21 @@ class Deck(
         val rejected = rejectedSwitch
         var action = if (rejected == null) returnBeforeFallback ?: screen.recovery as? Recovery.Return else null
         if (!current) returnBeforeFallback = action
-        for (report in foregroundReports) {
+        var unresolved = -1
+        var beforeUnresolved: Recovery.Return? = null
+        for ((index, report) in foregroundReports.withIndex()) {
             val input = if (current) screen.knownInputs.foreground(report.appId)?.id else report.cachedInput
-            if (input == null) continue
-            if (action == null) action = rejected?.match(input, screen.profile.home, report.receivedAt) ?: continue
+            if (input == null) {
+                if (current && unresolved < 0 && (action != null || rejected != null && report.receivedAt < rejected.expiresAt)) {
+                    unresolved = index
+                    beforeUnresolved = action
+                }
+                continue
+            }
+            if (action == null) {
+                action = rejected?.match(input, screen.profile.home, report.receivedAt) ?: continue
+                unresolved = -1
+            }
             if (input != action.home) action = action.copy(departed = true)
             else if (action.departed) {
                 if (current) cancelReturn()
@@ -558,33 +580,28 @@ class Deck(
                 return
             }
         }
-        if (current && action == null) {
-            if (pending?.operation is Operation.Return) clearCommand()
-            if (rejected == null || !retainUnresolvedDeparture(rejected)) clearReports()
-            if (screen.recovery is Recovery.Return) dismissReturn()
-            return
-        }
         if (current) {
-            rejectedSwitch = null
-            clearReports()
+            if (action != null) rejectedSwitch = null
+            val port = action?.home ?: rejected?.action?.away
+            if (unresolved >= 0 && port != null && !screen.knownInputs.identifies(port)) {
+                retainReportsFrom(unresolved, beforeUnresolved)
+            } else clearReports()
+            if (action == null) {
+                if (pending?.operation is Operation.Return) clearCommand()
+                if (screen.recovery is Recovery.Return) dismissReturn()
+                return
+            }
         }
         val reinstated = rejected != null && action != null && !screen.hasDialog
         screen = screen.copy(recovery = action, problem = if (reinstated) null else screen.problem)
     }
 
-    private fun retainUnresolvedDeparture(rejected: RejectedSwitch): Boolean {
-        val inputs = screen.knownInputs
-        val target = inputs.find { it.id == rejected.action.away }
-        if (inputs.foreground(target?.appId) != null) return false
-        val first = foregroundReports.indexOfFirst {
-            it.receivedAt < rejected.expiresAt && inputs.foreground(it.appId) == null
-        }
-        if (first < 0) return false
-        // Keep the original receipt time and subsequent home reports, but retire the superseded cache.
+    private fun retainReportsFrom(first: Int, original: Recovery.Return?) {
+        // A later list must replay these in order, starting before the first unknown app.
+        returnBeforeFallback = original
         foregroundReports.subList(0, first).clear()
-        foregroundReports.replaceAll { it.copy(cachedInput = inputs.foreground(it.appId)?.id) }
+        foregroundReports.replaceAll { it.copy(cachedInput = screen.knownInputs.foreground(it.appId)?.id) }
         saveRecovery()
-        return true
     }
 
     fun chooseHome(id: String) {
@@ -755,6 +772,7 @@ class Deck(
 
     private fun clearPending() {
         clearCommand()
+        replayGuardInputs = emptyList()
         if (rejectedSwitch == null && foregroundReports.isEmpty()) return
         rejectedSwitch = null
         clearReports()
