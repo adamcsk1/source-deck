@@ -155,13 +155,14 @@ class Deck(
         scope.launch {
             storage.watch {
                 // load() reads the latest revision under the writer lock before validating task recovery.
-                if (screen.phase == Phase.LOADING) return@watch
+                if (screen.phase == Phase.LOADING || screen.phase == Phase.STALE) return@watch
                 if (ensureCurrentProfile()) return@watch
                 connection?.cancel()
                 clearPending()
                 link = null
                 saves.tryReceive()
-                savedRecovery.value = null
+                // A failed read leaves no profile to compare. Retry validates the saved TV and port.
+                if (screen.storageFailure != StorageFailure.LOAD) savedRecovery.value = null
                 screen = DeckState(phase = Phase.STALE)
             }
         }

@@ -2267,6 +2267,69 @@ class DeckTest {
         assertEquals(Phase.READY, state.phase)
     }
 
+    @Test fun editsDuringFailedTaskLoadPreserveSameTvWakeUntilSuccessfulRead() = runTest {
+        ready()
+        val editor = deck
+        store.broken = true
+        val task = recreateTask(SavedRecovery.capture(store.saved, Recovery.Wake(true)))
+        assertEquals(StorageFailure.LOAD, state.storageFailure)
+        store.broken = false
+        editor.toggleDisconnected()
+        runCurrent()
+        editor.chooseHome(game.id)
+        runCurrent()
+        assertEquals(Phase.STALE, state.phase)
+        deck.load()
+        runCurrent()
+        inject(registered, sources)
+        assertEquals(game.id, state.home)
+        assertEquals(Recovery.Wake(true), state.recovery)
+        assertEquals(state.recovery, task.value?.restore(store.saved))
+        assertEquals(2, link.commands.size)
+        deck.turnScreenOn()
+        assertEquals("ssap://com.webos.service.tv.power/turnOnScreen", link.commands.last().getString("uri"))
+    }
+
+    @Test fun cardEditDuringFailedReadPreservesHiddenReturn() = runTest {
+        reconnectWithCachedHome()
+        advanceTimeBy(8_001)
+        val hidden = recovery.value
+        start(MutableStateFlow(null))
+        inject(registered, home, sources)
+        val editor = deck
+        store.broken = true
+        val task = recreateTask(hidden)
+        assertEquals(StorageFailure.LOAD, state.storageFailure)
+        store.broken = false
+        editor.toggleDisconnected()
+        runCurrent()
+        deck.load()
+        runCurrent()
+        inject(registered, home, remapped)
+        assertFalse(state.profile.showDisconnected)
+        assertEquals(Recovery.Return(game.id, stick.id, true), task.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun portChangeDuringFailedReadStillInvalidatesReturnOnReload() = runTest {
+        ready()
+        val editor = deck
+        store.broken = true
+        val task = recreateTask(SavedRecovery.capture(store.saved, Recovery.Return(game.id, stick.id, true)))
+        store.broken = false
+        editor.chooseHome(game.id)
+        runCurrent()
+        deck.load()
+        runCurrent()
+        inject(registered, sources)
+        assertEquals(game.id, state.home)
+        assertNull(task.value)
+        assertFalse(state.hasDialog)
+        assertTrue(link.switches.isEmpty())
+    }
+
     @Test fun confirmedForgetAfterLoadFailureCanBeRetried() = runTest {
         store.saved = Profile(address, Pairing("pin", "saved"), stick.id)
         store.broken = true
