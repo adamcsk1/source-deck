@@ -1164,6 +1164,61 @@ class DeckTest {
         assertEquals(listOf(stick.id), link.switches)
     }
 
+    @Test fun explicitPairAgainKeepsHiddenReturnOnSamePinnedTv() = runTest {
+        reconnectWithCachedHome()
+        advanceTimeBy(8_001)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(Reply.Rejected(WebOs.REGISTER))
+        assertEquals(Problem.PAIRING, state.problem)
+        assertFalse(state.hasDialog)
+        deck.connect(address, pairAgain = true)
+        runCurrent()
+        assertEquals("pin", link.pin)
+        assertNull(link.key)
+        inject(Reply.Prompt, Reply.Registered("renewed"), home, remapped)
+        assertEquals("renewed", store.saved.pairing?.key)
+        assertEquals(game.id, state.away)
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun discardFailedKeySaveRevalidatesHiddenReturnEvenAfterReadFailure() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        link.close()
+        advanceTimeBy(1_001)
+        store.broken = true
+        inject(Reply.Registered("renewed"), home)
+        advanceTimeBy(8_001)
+        assertFalse(state.hasDialog)
+        assertEquals(StorageFailure.SAVE, state.storageFailure)
+        deck.load()
+        runCurrent()
+        assertEquals(StorageFailure.LOAD, state.storageFailure)
+        store.broken = false
+        deck.load()
+        runCurrent()
+        assertEquals("saved", link.key)
+        inject(registered, remapped, home)
+        assertEquals(game.id, state.away)
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun pairingDifferentAddressDiscardsHiddenReturnBeforeApproval() = runTest {
+        reconnectWithCachedHome()
+        advanceTimeBy(8_001)
+        enroll("10.0.0.9")
+        assertNull(recovery.value)
+        inject(registered, home, remapped)
+        assertFalse(state.hasDialog)
+        assertTrue(link.switches.isEmpty())
+    }
+
     @Test fun cachedDepartureCannotDoubleAsReturnWhenLateListRemapsOneReport() = runTest {
         ready()
         deck.select(game.id)

@@ -234,10 +234,13 @@ class Deck(
     fun load() {
         if (screen.hasDialog || screen.savingRecovery) return
         if (screen.phase !in listOf(Phase.LOADING, Phase.STALE) && screen.storageFailure == null) return
+        // Discarding an unsaved edit must revalidate the task just like process restoration.
+        val snapshot = savedRecovery.value
         connection?.cancel()
         clearPending()
         link = null
         screen = DeckState()
+        savedRecovery.value = snapshot
         scope.launch {
             val saved = try {
                 storage.load()
@@ -300,9 +303,14 @@ class Deck(
         connection?.cancel()
         disconnect()
         if (key == null) {
-            clearPending()
+            val paired = pin?.let { pairedProfile(address, it) }
+            if (paired != null && savedRecovery.value?.forProfile(paired)?.evidence != null) {
+                clearCommand()
+            } else {
+                clearPending()
+                screen = screen.copy(knownInputs = emptyList(), active = null)
+            }
             if (!screen.repairingWake) legacyPanel = false
-            screen = screen.copy(knownInputs = emptyList(), active = null)
         }
         val repairReason = screen.problem.takeIf { screen.repairingWake }
         screen = screen.copy(address = address, certificate = null, phase = Phase.CONNECTING, problem = repairReason)
