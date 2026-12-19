@@ -1809,10 +1809,9 @@ class DeckTest {
         assertEquals(Profile(), store.saved)
     }
 
-    @Test fun ownerTeardownInvalidatesForgetQueuedBehindCardSave() = runTest {
+    private fun TestScope.queueForgetBehindCardSave(owner: TestScope = this): Pair<Deck, CompletableDeferred<Unit>> {
         ready()
         val other = deck
-        val owner = TestScope(testScheduler)
         owner.start(MutableStateFlow(null))
         inject(registered, home, sources)
         val gate = CompletableDeferred<Unit>()
@@ -1822,6 +1821,44 @@ class DeckTest {
         deck.turnScreenOff()
         assertTrue(state.wakeDialog)
         other.forget(address)
+        assertEquals(Phase.FORGETTING, other.state.value.phase)
+        return other to gate
+    }
+
+    @Test fun confirmedOffAndQuickWakeInvalidateForgetQueuedBehindCardSave() = runTest {
+        val (other, gate) = queueForgetBehindCardSave()
+        inject(Reply.ScreenChanged("screen-1"))
+        deck.turnScreenOn()
+        inject(Reply.ScreenChanged("screen-2"))
+        assertFalse(state.wakeDialog)
+        gate.complete(Unit)
+        runCurrent()
+        assertNotNull(store.saved.pairing)
+        assertEquals(StorageFailure.DELETE, other.state.value.storageFailure)
+        other.forget(address)
+        runCurrent()
+        assertEquals(Profile(), store.saved)
+    }
+
+    @Test fun timedOutOffInvalidatesQueuedForgetEvenAfterLeavingRepair() = runTest {
+        val (other, gate) = queueForgetBehindCardSave()
+        advanceTimeBy(8_001)
+        assertEquals(Problem.SCREEN_TIMEOUT, state.problem)
+        deck.turnScreenOn()
+        inject(Reply.Rejected("screen-2"))
+        deck.turnScreenOn()
+        inject(Reply.Rejected("screen-3"))
+        assertTrue(state.repairingWake)
+        deck.editConnection()
+        gate.complete(Unit)
+        runCurrent()
+        assertNotNull(store.saved.pairing)
+        assertEquals(StorageFailure.DELETE, other.state.value.storageFailure)
+    }
+
+    @Test fun ownerTeardownInvalidatesForgetQueuedBehindCardSave() = runTest {
+        val owner = TestScope(testScheduler)
+        val (other, gate) = queueForgetBehindCardSave(owner)
         owner.backgroundScope.cancel()
         runCurrent()
         gate.complete(Unit)

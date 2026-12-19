@@ -37,7 +37,7 @@ abstract class ProfileStore(private val file: Access = Access()) {
         internal val revision = MutableStateFlow<Revision?>(null)
         internal val changingRecovery = ConcurrentHashMap.newKeySet<Session>()
         internal val panels = MutableStateFlow<Map<Session, Panel>>(emptyMap())
-        internal val interruptedWakes = AtomicLong()
+        internal val wakeRevision = AtomicLong()
     }
 
     protected abstract suspend fun read(): Profile
@@ -45,12 +45,14 @@ abstract class ProfileStore(private val file: Access = Access()) {
 
     inner class Session {
         private var loaded = file.revision.value
-        private var interruptionsAtReservation = file.interruptedWakes.get()
+        private var wakeAtReservation = file.wakeRevision.get()
         val current get() = loaded === file.revision.value
         val canDepart get() = file.changingRecovery.isEmpty() && current
         val wakeRequired get() = Panel.NEEDS_WAKE in file.panels.value.values
 
         internal fun setPanel(panel: Panel?) {
+            // A quick wake can clear the panel before a queued Forget reaches the writer.
+            if (panel == Panel.NEEDS_WAKE && file.panels.value[this] != panel) file.wakeRevision.incrementAndGet()
             file.panels.update { owners ->
                 when {
                     owners[this] == panel -> owners
@@ -62,7 +64,7 @@ abstract class ProfileStore(private val file: Access = Access()) {
 
         internal fun releasePanel() {
             // Losing the controller is not a rejection of Screen Off. Invalidate queued confirmations.
-            if (this in file.panels.value) file.interruptedWakes.incrementAndGet()
+            if (file.panels.value[this] == Panel.TURNING_OFF) file.wakeRevision.incrementAndGet()
             setPanel(null)
         }
 
@@ -73,7 +75,7 @@ abstract class ProfileStore(private val file: Access = Access()) {
         // Reserve before queuing a write, including time spent waiting for an earlier card save.
         fun setChangingRecovery(changing: Boolean) {
             if (changing) {
-                interruptionsAtReservation = file.interruptedWakes.get()
+                wakeAtReservation = file.wakeRevision.get()
                 file.changingRecovery.add(this)
             } else file.changingRecovery.remove(this)
         }
@@ -108,7 +110,7 @@ abstract class ProfileStore(private val file: Access = Access()) {
             return file.lock.withLock {
                 if (expected !== file.revision.value) return false
                 if (deleting && file.panels.value.isNotEmpty()) return false
-                if (deleting && interruptionsAtReservation != file.interruptedWakes.get()) return false
+                if (deleting && wakeAtReservation != file.wakeRevision.get()) return false
                 // Activity teardown must not interrupt revision publication after a disk commit.
                 withContext(NonCancellable) {
                     write(profile)
