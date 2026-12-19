@@ -496,8 +496,10 @@ class Deck(
         if (current) {
             clearReports()
             if (action != null) rejectedSwitch = null
+            else if (pending?.operation is Operation.Return) clearCommand()
         }
-        screen = screen.copy(recovery = action, problem = if (rejected != null && action != null) null else screen.problem)
+        val reinstated = rejected != null && action != null && !screen.hasDialog
+        screen = screen.copy(recovery = action, problem = if (reinstated) null else screen.problem)
     }
 
     fun chooseHome(id: String) {
@@ -570,9 +572,10 @@ class Deck(
     }
 
     private fun send(command: Pending) {
-        clearPending()
-        if (!ensureCurrentProfile()) return
         val operation = command.operation
+        // A Return request can straddle the departure and home reports awaiting discovery.
+        if (operation is Operation.Return) clearCommand() else clearPending()
+        if (!ensureCurrentProfile()) return
         val prefix = when (operation) {
             is Operation.Switch, is Operation.Return -> "switch-"
             else -> if (legacyPanel) "screen-legacy-" else "screen-"
@@ -637,7 +640,7 @@ class Deck(
             return null
         }
         if (needsWakeRepair(attempt)) return Problem.SCREEN_ON
-        clearPending()
+        if (attempt.operation is Operation.Return) clearCommand() else clearPending()
         screen = when (attempt.operation) {
             is Operation.Switch -> {
                 val action = screen.recovery as? Recovery.Return

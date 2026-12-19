@@ -547,6 +547,43 @@ class DeckTest {
         assertEquals(stick.id, state.active)
     }
 
+    @Test fun departureBeforeOkAndHomeBeforeListPreventReplayOverLaterInput() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Switched("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+        inject(home, sources, Reply.Foreground(av.appId))
+        assertEquals(av.id, state.active)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+    }
+
+    @Test fun rejectedReturnKeepsHomeReportForDelayedInputList() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered)
+        deck.returnToFireTV()
+        inject(home, Reply.Rejected("switch-2"))
+        assertEquals(Problem.SWITCH, state.problem)
+        inject(sources)
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
     @Test fun discoveryDropsConfirmedInputIfPortDisappears() = runTest {
         ready()
         deck.select(game.id)
@@ -793,6 +830,20 @@ class DeckTest {
         assertNull(recovery.value)
         deck.returnToFireTV()
         assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun disprovedProvisionalReturnCannotTimeOutOverAnotherInput() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+        inject(remapped)
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+        advanceTimeBy(8_001)
+        assertNull(state.problem)
+        deck.select(game.id)
+        assertEquals(listOf(stick.id, game.id), link.switches)
     }
 
     @Test fun rejectedSwitchWithFailedDiscoveryRecognizesManualReturnAfterWindow() = runTest {
