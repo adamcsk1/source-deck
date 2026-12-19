@@ -679,6 +679,39 @@ class DeckTest {
         assertEquals(pc.id, state.active)
     }
 
+    @Test fun newPortIdentifiedAfterManualSelectionStopsReplay() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Foreground(pc.appId))
+        advanceTimeBy(8_001)
+        inject(Reply.Sources(listOf(game, pc)))
+        assertEquals(pc.id, state.active)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        inject(Reply.Foreground(pc.appId), Reply.Sources(listOf(game, stick, pc)))
+        assertEquals(pc.id, state.active)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun newPortIdentifiedAfterManualSelectionSurvivesLateSuccess() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Foreground("settings"), Reply.Foreground(pc.appId))
+        inject(Reply.Sources(listOf(game, pc)), Reply.Switched("switch-2"))
+        assertEquals(pc.id, state.active)
+        assertNull(recovery.value)
+    }
+
+    @Test fun newlyIdentifiedPortBeforeHomeDoesNotVetoRetry() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Foreground(pc.appId), home, Reply.Foreground("settings"))
+        inject(Reply.Sources(listOf(game, pc)))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
     @Test fun ambiguousHomeSurvivesOverlayAndTaskRestoreUntilVerified() = runTest {
         returnDuringDiscovery()
         inject(home, Reply.Sources(listOf(game.copy(appId = stick.appId), stick)), Reply.Foreground("settings"))

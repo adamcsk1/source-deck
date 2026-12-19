@@ -51,15 +51,13 @@ private sealed interface Operation {
     data object ScreenOn : Operation
 }
 
-private enum class ReturnProgress { WAITING, HOME_REPORTED, MANUAL_CHANGE }
-
 private data class Pending(
     val operation: Operation,
     val replayUntil: Long? = null,
     val request: String? = null,
     val timedOut: Boolean = false,
     val retriesLeft: Int = MAX_RETRIES,
-    val returnProgress: ReturnProgress = ReturnProgress.WAITING,
+    val manualChange: Boolean = false,
     val successOnly: Boolean = false,
 ) {
     val restoring get() = replayUntil != null
@@ -372,7 +370,7 @@ class Deck(
         ackTimeout?.cancel()
         // Only replay an explicit OK to restore, never a switch away or a screen-off request.
         pending = unexpired?.takeIf {
-            it.restoring && it.retriesLeft > 0 && it.returnProgress != ReturnProgress.MANUAL_CHANGE
+            it.restoring && it.retriesLeft > 0 && !it.manualChange
         }?.copy(request = null)
     }
 
@@ -504,8 +502,10 @@ class Deck(
             screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
         }
         confirmHomeCard()
-        if (foregroundReports.isNotEmpty()) resolveReturn()
-        else if (remapping && screen.active != null && screen.recovery is Recovery.Return) {
+        if (foregroundReports.isNotEmpty()) {
+            guardReturnReplay(inputs)
+            resolveReturn()
+        } else if (remapping && screen.active != null && screen.recovery is Recovery.Return) {
             // A second list can disambiguate the latest foreground app.
             foreground?.let(::acceptForeground)
         }
@@ -520,27 +520,33 @@ class Deck(
         confirmHomeCard()
         val action = trackedRecovery(receivedAt) as? Recovery.Return ?: return
         if (appId == null) return
-        val attempt = pending
-        if (attempt?.operation is Operation.Return && attempt.returnProgress != ReturnProgress.MANUAL_CHANGE &&
-            receivedAt >= checkNotNull(attempt.replayUntil) - RECOVERY_WINDOW
-        ) {
-            // A later input selection supersedes retries, but the live request can still be acknowledged.
-            val input = observed ?: replayGuardInputs.foreground(appId)?.id
-            if (input == action.home) {
-                val departed = action.departed || foregroundReports.any {
-                    val prior = it.cachedInput ?: replayGuardInputs.foreground(it.appId)?.id
-                    prior != null && prior != action.home
-                }
-                if (departed) pending = attempt.copy(returnProgress = ReturnProgress.HOME_REPORTED)
-            } else if (input != null && attempt.returnProgress == ReturnProgress.HOME_REPORTED) {
-                pending = attempt.copy(returnProgress = ReturnProgress.MANUAL_CHANGE)
-            }
-        }
         rememberForeground(ForegroundReport(appId, receivedAt, observed), action)
+        guardReturnReplay()
         if (screen.discovery != Discovery.LOADING) return resolveReturn()
         // Offer blind Return immediately, but wait for the refreshed list to confirm departure.
         val provisional = rejectedSwitch?.match(observed, screen.profile.home, receivedAt) ?: return
         screen = screen.copy(recovery = provisional, problem = null)
+    }
+
+    private fun guardReturnReplay(refreshed: List<Input>? = null) {
+        val attempt = pending ?: return
+        val operation = attempt.operation as? Operation.Return ?: return
+        if (attempt.manualChange) return
+        // A late list may identify an earlier report. Only a change *after* home vetoes retries.
+        val requestedAt = checkNotNull(attempt.replayUntil) - RECOVERY_WINDOW
+        var departed = (rejectedSwitch?.action ?: returnBeforeFallback ?: screen.recovery as? Recovery.Return)?.departed == true
+        var home = false
+        for (report in foregroundReports) {
+            val input = refreshed?.foreground(report.appId)?.id ?: report.cachedInput
+                ?: replayGuardInputs.foreground(report.appId)?.id ?: continue
+            if (input != operation.home) {
+                if (home) {
+                    pending = attempt.copy(manualChange = true)
+                    return
+                }
+                departed = true
+            } else if (departed && report.receivedAt >= requestedAt) home = true
+        }
     }
 
     private fun rememberForeground(report: ForegroundReport, action: Recovery.Return) {
@@ -759,7 +765,7 @@ class Deck(
     private fun complete(request: String) {
         val attempt = pending?.takeIf { it.request == request } ?: return
         clearPending()
-        if (attempt.returnProgress == ReturnProgress.MANUAL_CHANGE) return dismissReturn()
+        if (attempt.manualChange) return dismissReturn()
         val operation = attempt.operation
         // A delayed input list must not reapply a foreground observation from before this switch.
         if (operation is Operation.Switch || operation is Operation.Return) foreground = null
