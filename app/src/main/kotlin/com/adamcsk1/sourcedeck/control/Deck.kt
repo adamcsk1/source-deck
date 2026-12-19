@@ -14,6 +14,7 @@ import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 
 private const val INPUT_TIMEOUT = 8_000L
+private const val MAX_FOREGROUND_REPORTS = 64
 private const val COMMAND_TIMEOUT = 8_000L
 // Allow two 20s WebSocket pings to detect a dead link after the acknowledgement timeout.
 private const val RECOVERY_WINDOW = COMMAND_TIMEOUT + 40_000L
@@ -131,7 +132,7 @@ class Deck(
     private var connection: Job? = null
     private var link: TvLink? = null
     private var foreground: String? = null
-    private var previousForeground: String? = null
+    private val foregroundReports = ArrayDeque<String>()
     private var legacyPanel = false
     private var wakeFailures = 0
     private var nextRequest = 0L
@@ -283,7 +284,7 @@ class Deck(
                 if (clientKey != null) clientKey = pairedProfile(address, pin)?.pairing?.key ?: clientKey
                 screen = screen.copy(phase = Phase.CONNECTING, active = null, problem = repairReason.takeIf { screen.repairingWake })
                 foreground = null
-                previousForeground = null
+                foregroundReports.clear()
                 var stable: Job? = null
                 val issue = try {
                     open(address, pin, clientKey).use { socket ->
@@ -439,27 +440,31 @@ class Deck(
 
     private fun finishDiscovery(inputs: List<Input>?) {
         screen = if (inputs == null) screen.copy(discovery = Discovery.FAILED) else {
-            val active = screen.active?.takeIf { id -> inputs.any { it.id == id } }
+            val active = if (foreground != null) inputs.foreground(foreground)?.id
+                else screen.active?.takeIf { id -> inputs.any { it.id == id } }
             screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
         }
-        // Resolve both observations against one mapping, even if the viewer returned during discovery.
-        val recovery = screen.recovery as? Recovery.Return
-        val departure = screen.knownInputs.foreground(previousForeground)?.id
-        previousForeground = null
-        if (recovery != null && departure != null && departure != recovery.home) {
-            screen = screen.copy(recovery = recovery.copy(departed = true))
+        // Only the resolved list can distinguish input changes from intervening webOS overlays.
+        if (foregroundReports.isEmpty()) {
+            screen.knownInputs.foreground(foreground)?.let { observeInput(it.id) }
+        } else {
+            for (appId in foregroundReports) screen.knownInputs.foreground(appId)?.let { observeInput(it.id) }
+            foregroundReports.clear()
         }
-        foreground?.let(::acceptForeground)
     }
 
     private fun acceptForeground(appId: String?) {
-        if (screen.discovery == Discovery.LOADING && foreground != null && foreground != appId) {
-            previousForeground = foreground
+        if (screen.discovery == Discovery.LOADING && appId != null && foregroundReports.lastOrNull() != appId) {
+            if (foregroundReports.size == MAX_FOREGROUND_REPORTS) foregroundReports.removeFirst()
+            foregroundReports.addLast(appId)
         }
         foreground = appId
         val observed = screen.knownInputs.foreground(appId)?.id
         screen = screen.copy(active = observed.takeIf { screen.discovery == Discovery.CURRENT })
-        if (observed == null) return
+        if (observed != null) observeInput(observed)
+    }
+
+    private fun observeInput(observed: String) {
         recentSwitch?.let { rejected ->
             if (observed == rejected.action.away && rejected.action.home == screen.profile.home) {
                 clearPending()
@@ -591,7 +596,10 @@ class Deck(
         val operation = pending?.takeIf { it.request == request }?.operation ?: return
         clearPending()
         // A delayed input list must not reapply a foreground observation from before this switch.
-        if (operation is Operation.Switch || operation is Operation.Return) foreground = null
+        if (operation is Operation.Switch || operation is Operation.Return) {
+            foreground = null
+            foregroundReports.clear()
+        }
         screen = when (operation) {
             is Operation.Switch -> screen.copy(active = operation.target)
             is Operation.Return -> screen.copy(active = operation.home, recovery = null, problem = null)

@@ -846,6 +846,31 @@ class DeckTest {
         assertTrue(link.switches.isEmpty())
     }
 
+    @Test fun settingsBetweenDepartureAndReturnCannotHideRemappedInputs() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, home, Reply.Foreground("com.webos.app.settings"), away, remapped)
+        assertEquals(stick.id, state.active)
+        assertNull(recovery.value)
+        deck.returnToFireTV()
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun overlayAfterManualReturnDoesNotLeaveReturnOpenOnFailedDiscovery() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away, home, Reply.Foreground("com.webos.app.settings"), Reply.Rejected(WebOs.INPUTS))
+        assertNull(state.active)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+        deck.returnToFireTV()
+        assertTrue(link.switches.isEmpty())
+    }
+
     @Test fun freshAmbiguousPortListSupersedesPreviousReturnMapping() = runTest {
         ready()
         deck.select(game.id)
