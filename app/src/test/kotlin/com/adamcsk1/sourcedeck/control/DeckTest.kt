@@ -1174,6 +1174,36 @@ class DeckTest {
         assertEquals(listOf(stick.id, game.id), link.switches)
     }
 
+    @Test fun confirmedHomeClearsElapsedReturnTimeout() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        deck.returnToFireTV()
+        advanceTimeBy(8_000)
+        runCurrent()
+        assertEquals(Problem.TIMEOUT, state.problem)
+        inject(remapped)
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun confirmedHomeClearsReturnRejectionButNotUnrelatedSwitchFailure() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        deck.returnToFireTV()
+        inject(Reply.Rejected("switch-2"))
+        assertEquals(Problem.SWITCH, state.problem)
+        inject(remapped)
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-3"), away)
+        assertEquals(Problem.SWITCH, state.problem)
+    }
+
     @Test fun rejectedSwitchWithFailedDiscoveryRecognizesManualReturnAfterWindow() = runTest {
         ready()
         deck.select(game.id)

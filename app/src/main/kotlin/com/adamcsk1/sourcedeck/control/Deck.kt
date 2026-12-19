@@ -552,10 +552,15 @@ class Deck(
                 return
             }
         }
+        if (current && action == null) {
+            if (pending?.operation is Operation.Return) clearCommand()
+            if (rejected == null || !retainUnresolvedDeparture(rejected)) clearReports()
+            if (screen.recovery is Recovery.Return) dismissReturn()
+            return
+        }
         if (current) {
-            if (action != null) rejectedSwitch = null
-            else if (pending?.operation is Operation.Return) clearCommand()
-            if (action != null || rejected == null || !retainUnresolvedDeparture(rejected)) clearReports()
+            rejectedSwitch = null
+            clearReports()
         }
         val reinstated = rejected != null && action != null && !screen.hasDialog
         screen = screen.copy(recovery = action, problem = if (reinstated) null else screen.problem)
