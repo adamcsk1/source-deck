@@ -27,6 +27,7 @@ private val Context.settings by preferencesDataStore("sourcedeck", corruptionHan
 
 /** DataStore reads before every edit. Only a confirmed Forget may replace an unreadable file. */
 internal class ProfileDeletion {
+    val access = ProfileStore.Access()
     private val forgetting = Mutex()
     val onCorruption = ReplaceFileCorruptionHandler<Preferences> { error ->
         if (!forgetting.isLocked) throw error
@@ -42,7 +43,7 @@ class LocalProfile internal constructor(
     private val store: DataStore<Preferences>,
     alias: String,
     private val reset: ProfileDeletion,
-) : ProfileStore {
+) : ProfileStore(reset.access) {
     constructor(context: Context) : this(context.applicationContext.settings, "sourcedeck.tv", deletion)
 
     private val cipher by lazy {
@@ -60,11 +61,11 @@ class LocalProfile internal constructor(
         ProfileCipher(key)
     }
 
-    override suspend fun load(): Profile = withContext(Dispatchers.IO) {
+    override suspend fun read(): Profile = withContext(Dispatchers.IO) {
         store.data.first()[profileKey]?.let { cipher.decrypt(it) } ?: Profile()
     }
 
-    override suspend fun save(profile: Profile): Unit = withContext(Dispatchers.IO) {
+    override suspend fun write(profile: Profile): Unit = withContext(Dispatchers.IO) {
         if (profile == Profile()) return@withContext reset.remove(store)
         require(profile.address.isNotBlank())
         val encrypted = cipher.encrypt(profile)

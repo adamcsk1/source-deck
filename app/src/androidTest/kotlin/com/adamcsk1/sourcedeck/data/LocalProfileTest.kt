@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.platform.app.InstrumentationRegistry
 import com.adamcsk1.sourcedeck.control.Pairing
 import com.adamcsk1.sourcedeck.control.Profile
+import com.adamcsk1.sourcedeck.control.ProfileStore
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -13,14 +14,14 @@ import java.security.KeyStore
 import java.util.UUID
 
 class LocalProfileTest {
-    private fun withStore(test: suspend (File, () -> LocalProfile) -> Unit) = runBlocking {
+    private fun withStore(test: suspend (File, () -> ProfileStore.Session) -> Unit) = runBlocking {
         val alias = "sourcedeck.test.${UUID.randomUUID()}"
         val file = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "$alias.preferences_pb")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val deletion = ProfileDeletion()
         val store = PreferenceDataStoreFactory.create(corruptionHandler = deletion.onCorruption, scope = scope) { file }
         try {
-            test(file) { LocalProfile(store, alias, deletion) }
+            test(file) { LocalProfile(store, alias, deletion).Session() }
         } finally {
             scope.coroutineContext.job.cancelAndJoin()
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
@@ -34,7 +35,10 @@ class LocalProfileTest {
         assertFalse(file.readText().contains(pairing.key))
         val reopened = open()
         assertEquals(pairing.key, reopened.load().pairing?.key)
-        reopened.save(Profile())
+        val stale = open()
+        stale.load()
+        assertTrue(reopened.save(Profile()))
+        assertFalse(stale.save(Profile("10.0.0.1", pairing, "HDMI_2")))
         assertEquals(Profile(), reopened.load())
     }
 

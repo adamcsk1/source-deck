@@ -122,6 +122,11 @@ fun SavingConnection(state: DeckState, deck: Deck) {
 
 @Composable
 fun ConnectionScreen(state: DeckState, deck: Deck) {
+    if (state.phase == Phase.STALE) {
+        return SplitScreen("TV settings changed", "Reload the saved TV before continuing.") {
+            Action("Reload settings", Modifier.fillMaxWidth().initialFocus(), onClick = deck::load)
+        }
+    }
     if (state.phase == Phase.FORGETTING) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Heading("Forgetting TV…") }
         return

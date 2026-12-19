@@ -31,12 +31,12 @@ class DeckTest {
     private lateinit var deck: Deck
     private val state get() = deck.state.value
 
-    private class Memory : ProfileStore {
+    private class Memory : ProfileStore() {
         var saved = Profile()
         var broken = false
         var saving: CompletableDeferred<Unit>? = null
-        override suspend fun load(): Profile = if (broken) throw IOException() else saved
-        override suspend fun save(profile: Profile) {
+        override suspend fun read(): Profile = if (broken) throw IOException() else saved
+        override suspend fun write(profile: Profile) {
             saving?.await()
             if (broken) throw IOException()
             saved = profile
@@ -826,6 +826,62 @@ class DeckTest {
         runCurrent()
         assertEquals(Profile(), store.saved)
         assertEquals(Phase.SETUP, state.phase)
+    }
+
+    @Test fun staleControllerCannotDeleteReplacementOrUseOldRecovery() = runTest {
+        ready()
+        val original = deck
+        val firstLink = link
+        start()
+        inject(registered, home, sources)
+        enroll("10.0.0.8")
+        inject(registered, home, sources)
+        assertTrue(firstLink.closed)
+        assertEquals(Phase.STALE, original.state.value.phase)
+        original.forget(address)
+        original.turnScreenOff()
+        original.select(game.id)
+        runCurrent()
+        assertFalse(original.state.value.hasDialog)
+        assertEquals("10.0.0.8", store.saved.address)
+        original.load()
+        runCurrent()
+        assertEquals("10.0.0.8", original.state.value.address)
+    }
+
+    @Test fun concurrentEditCannotResurrectForgottenPairing() = runTest {
+        ready()
+        val original = deck
+        start()
+        inject(registered, home, sources)
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        deck.forget(address)
+        runCurrent()
+        original.toggleDisconnected()
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(Phase.STALE, original.state.value.phase)
+        assertEquals(Profile(), store.saved)
+    }
+
+    @Test fun originalAddressAfterFailedReplacementReloadsItsPinAndCards() = runTest {
+        ready()
+        deck.customize(game.id, Customization("Original"))
+        runCurrent()
+        enroll("10.0.0.8")
+        store.broken = true
+        inject(registered, home, sources)
+        link.close()
+        runCurrent()
+        store.broken = false
+        deck.editConnection()
+        deck.connect(address)
+        runCurrent()
+        assertEquals("saved", link.key)
+        inject(registered, home, sources)
+        assertEquals("Original", state.title(game))
     }
 
     @Test fun failedReplacementCannotHideScreenOrDeletePreviouslySavedTv() = runTest {

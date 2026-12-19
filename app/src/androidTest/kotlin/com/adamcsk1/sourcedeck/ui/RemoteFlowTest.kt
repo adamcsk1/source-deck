@@ -29,10 +29,14 @@ class RemoteFlowTest {
     private var rejectWake = false
     private var rejectDiscovery = false
     private var inputs = ports
-    private val store = object : ProfileStore {
+    private val store = object : ProfileStore() {
         var saved = Profile("10.0.0.1", Pairing("fixture", "paired"), "HDMI_2")
-        override suspend fun load() = saved
-        override suspend fun save(profile: Profile) { saved = profile }
+        var failSave = false
+        override suspend fun read() = saved
+        override suspend fun write(profile: Profile) {
+            if (failSave) throw java.io.IOException()
+            saved = profile
+        }
     }
 
     private inner class SimulatedTv(pin: String?) : TvLink {
@@ -64,7 +68,7 @@ class RemoteFlowTest {
         override fun close() { replies.close() }
     }
 
-    private fun launch() {
+    private fun launch(firstCard: String = "Console") {
         ui.setContent {
             val scope = rememberCoroutineScope()
             val controller = remember {
@@ -72,7 +76,7 @@ class RemoteFlowTest {
             }
             MaterialTheme { SourceDeck(controller) }
         }
-        ui.onNodeWithText("Console").assertIsFocused()
+        ui.onNodeWithText(firstCard).assertIsFocused()
     }
 
     private fun press(vararg codes: Int) {
@@ -170,6 +174,22 @@ class RemoteFlowTest {
         press(KEYCODE_BACK)
         ui.onNodeWithText("Try again").assertIsFocused()
         assertEquals("fixture", store.saved.pairing?.fingerprint)
+    }
+
+    @Test fun disconnectedReplacementStillOffersDiscardAndRestoresOriginalCards() {
+        store.saved = store.saved.copy(custom = mapOf("HDMI_1" to Customization("Original")))
+        store.failSave = true
+        launch("Original")
+        ui.runOnIdle { deck.connect("10.0.0.2") }
+        ui.onNodeWithText("Cancel").assertIsFocused()
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Retry save").assertIsFocused()
+        ui.runOnIdle { tv.close() }
+        ui.runOnIdle { assertEquals(Phase.OFFLINE, deck.state.value.phase) }
+        ui.onNodeWithText("Discard unsaved changes").assertExists()
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Original").assertIsFocused()
+        assertEquals("10.0.0.1", deck.state.value.profile.address)
     }
 
     @Test fun certificateChangeRequiresDeliberateFingerprintConfirmation() {

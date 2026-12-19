@@ -12,7 +12,7 @@ import javax.net.ssl.SSLPeerUnverifiedException
 
 private const val INPUT_TIMEOUT = 8_000L
 
-enum class Phase { LOADING, SETUP, CONNECTING, VERIFYING, PAIRING, READY, OFFLINE, FORGETTING }
+enum class Phase { LOADING, SETUP, CONNECTING, VERIFYING, PAIRING, READY, OFFLINE, FORGETTING, STALE }
 
 enum class StorageFailure { LOAD, SAVE, DELETE }
 
@@ -74,7 +74,7 @@ data class DeckState(
 /** All commands and incoming events run on the scope's main dispatcher. */
 class Deck(
     private val scope: CoroutineScope,
-    private val store: ProfileStore,
+    store: ProfileStore,
     private val savedRecovery: MutableStateFlow<SavedRecovery?> = MutableStateFlow(null),
     private val open: (address: String, pin: String?, key: String?) -> TvLink,
 ) {
@@ -89,6 +89,7 @@ class Deck(
             mutable.value = value
         }
 
+    private val storage = store.Session()
     private val saves = Channel<Profile>(Channel.CONFLATED)
     private var connection: Job? = null
     private var link: TvLink? = null
@@ -100,10 +101,20 @@ class Deck(
 
     init {
         scope.launch {
+            storage.watch {
+                connection?.cancel()
+                clearPending()
+                link = null
+                saves.tryReceive()
+                savedRecovery.value = null
+                screen = DeckState(phase = Phase.STALE)
+            }
+        }
+        scope.launch {
             for (profile in saves) {
                 val deleting = profile.address.isEmpty()
                 val failure = try {
-                    store.save(profile)
+                    if (!storage.save(profile)) continue
                     null
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
@@ -128,14 +139,14 @@ class Deck(
 
     fun load() {
         if (screen.hasDialog || screen.savingRecovery) return
-        if (screen.phase != Phase.LOADING && screen.storageFailure == null) return
+        if (screen.phase !in listOf(Phase.LOADING, Phase.STALE) && screen.storageFailure == null) return
         connection?.cancel()
         clearPending()
         link = null
         screen = DeckState()
         scope.launch {
             val saved = try {
-                store.load()
+                storage.load()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 screen = DeckState(phase = Phase.OFFLINE, storageFailure = StorageFailure.LOAD)
@@ -150,6 +161,10 @@ class Deck(
     }
 
     fun connect(address: String, pairAgain: Boolean = false) {
+        if (screen.storageFailure == StorageFailure.SAVE && address == screen.savedAddress && address != screen.profile.address) {
+            load()
+            return
+        }
         val saved = screen.profile.takeIf { it.address == address }?.pairing
         startConnection(address, saved?.fingerprint, if (pairAgain) null else saved?.key)
     }
@@ -169,6 +184,7 @@ class Deck(
     }
 
     private fun startConnection(address: String, pin: String?, key: String?) {
+        if (!storage.current) return
         if (screen.phase == Phase.FORGETTING || screen.phase == Phase.LOADING || screen.storageFailure == StorageFailure.LOAD) return
         if (screen.hasDialog && (address != screen.profile.address || key == null && !screen.repairingWake)) return
         if (!isLocalAddress(address)) {
@@ -373,6 +389,7 @@ class Deck(
     }
 
     fun select(id: String) {
+        if (!storage.current) return
         val home = screen.home ?: return
         if (screen.phase != Phase.READY || screen.hasDialog || pending != null) return
         if (id == screen.active || screen.inputs.none { it.id == id }) return
@@ -389,6 +406,7 @@ class Deck(
     }
 
     fun turnScreenOff() {
+        if (!storage.current) return
         if (screen.phase != Phase.READY || screen.home == null || !screen.recoveryStored || screen.hasDialog || pending != null) return
         screen = screen.copy(recovery = Recovery.Wake(legacyPanel))
         send(Operation.ScreenOff)
@@ -408,6 +426,7 @@ class Deck(
     }
 
     private fun send(operation: Operation) {
+        if (!storage.current) return
         clearPending()
         val retryingWake = operation == Operation.ScreenOn && screen.problem == Problem.SCREEN_ON
         screen = screen.copy(problem = null)
@@ -492,6 +511,7 @@ class Deck(
     }
 
     fun forget(expectedAddress: String? = screen.savedAddress) {
+        if (!storage.current) return
         if (screen.phase == Phase.FORGETTING || screen.hasDialog || expectedAddress != screen.savedAddress) return
         if (!screen.canForget && screen.storageFailure !in listOf(StorageFailure.LOAD, StorageFailure.DELETE)) return
         savedRecovery.value = null
