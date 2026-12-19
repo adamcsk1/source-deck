@@ -523,13 +523,19 @@ class Deck(
             if (last != first) reports.removeAt(last)
         }
         if (reports.size == MAX_FOREGROUND_REPORTS) {
-            // Even a stream of distinct overlays must not reverse the cached decision.
+            // Only reports inside the original window can prove a remapped departure.
+            val deadline = rejectedSwitch?.expiresAt
+            val overlay = reports.indexOfFirst {
+                it !== reports.first() && it.cachedInput == null && (deadline == null || it.receivedAt >= deadline)
+            }
+            if (overlay < 0 && deadline != null && report.receivedAt >= deadline && report.cachedInput == null) return
             val departure = reports.firstOrNull {
-                if (rejectedSwitch != null) it.cachedInput == action.away
+                if (deadline != null) it.cachedInput == action.away
                 else it.cachedInput != null && it.cachedInput != action.home
             }
             val home = reports.lastOrNull { it.cachedInput == action.home }
-            reports.removeAt(reports.indexOfFirst { it !== departure && it !== home && it !== reports.first() })
+            val discard = if (overlay >= 0) overlay else reports.indexOfLast { it !== departure && it !== home }
+            reports.removeAt(discard)
         }
         reports += report
         if (screen.discovery != Discovery.CURRENT) saveRecovery()

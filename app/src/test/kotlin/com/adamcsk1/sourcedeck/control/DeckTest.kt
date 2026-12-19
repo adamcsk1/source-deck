@@ -1537,6 +1537,53 @@ class DeckTest {
         assertEquals(listOf(stick.id), link.switches)
     }
 
+    @Test fun overlayEvictionKeepsFirstTimelyCopyOfRemappedHome() = runTest {
+        reconnectAfterRejection()
+        inject(Reply.Foreground("settings"), home, Reply.Foreground("launcher"))
+        advanceTimeBy(999)
+        inject(home)
+        repeat(61) { inject(Reply.Foreground("overlay.$it")) }
+        inject(home, remapped)
+        assertEquals(game.id, state.active)
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun unknownTimelyAppSurvivesOverlayFloodAndTaskRestoration() = runTest {
+        reconnectAfterRejection()
+        val console = Reply.Foreground("new.console")
+        inject(Reply.Foreground("settings"), console, Reply.Sources(emptyList()))
+        advanceTimeBy(2_000)
+        repeat(100) { inject(Reply.Foreground("overlay.$it")) }
+        val task = recreateTask()
+        inject(registered, Reply.Sources(listOf(game.copy(appId = console.appId), stick)))
+        assertEquals(Recovery.Return(game.id, stick.id, true), task.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun lateOverlayCannotReplaceLastTimelyReportInFullHistory() = runTest {
+        reconnectAfterRejection()
+        repeat(63) { inject(Reply.Foreground("early.$it")) }
+        inject(Reply.Foreground("new.console"))
+        advanceTimeBy(999)
+        inject(Reply.Foreground("late.overlay"), Reply.Sources(listOf(game.copy(appId = "new.console"), stick)))
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun overlayEvictionCannotQualifyFirstDepartureAtDeadline() = runTest {
+        reconnectAfterRejection()
+        inject(Reply.Foreground("settings"))
+        advanceTimeBy(999)
+        inject(home)
+        repeat(100) { inject(Reply.Foreground("overlay.$it")) }
+        inject(home, remapped)
+        assertEquals(game.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+    }
+
     @Test fun repeatingOverlaysPreserveUnmappedDepartureAndLaterHome() = runTest {
         ready()
         deck.select(game.id)
