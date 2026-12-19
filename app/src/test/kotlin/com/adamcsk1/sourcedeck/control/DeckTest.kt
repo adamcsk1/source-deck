@@ -737,6 +737,58 @@ class DeckTest {
         assertFalse(state.hasDialog)
     }
 
+    @Test fun rejectedSwitchWithFailedDiscoveryRecognizesManualReturnAfterWindow() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away, Reply.Rejected(WebOs.INPUTS))
+        assertEquals(game.id, state.away)
+        advanceTimeBy(2_000)
+        inject(home)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+        assertEquals(Discovery.FAILED, state.discovery)
+        assertTrue(state.inputs.isEmpty())
+        deck.returnToFireTV()
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun manualReturnRequiresDepartureAndSurvivesTwoMissingPortLists() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, home)
+        assertTrue(state.hasDialog)
+        inject(away)
+        advanceTimeBy(8_001)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered, home)
+        assertFalse(state.hasDialog)
+        assertTrue(state.inputs.isEmpty())
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun freshAmbiguousPortListSupersedesPreviousReturnMapping() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        link.close()
+        advanceTimeBy(1_001)
+        val ambiguous = Reply.Sources(listOf(stick, game.copy(appId = stick.appId)))
+        inject(registered, ambiguous, home)
+        assertTrue(state.hasDialog)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered, home)
+        assertTrue(state.hasDialog)
+        inject(sources)
+        assertFalse(state.hasDialog)
+    }
+
     @Test fun reconnectCannotExtendRejectionWindowOrTransferItToAnotherTv() = runTest {
         ready()
         deck.select(game.id)

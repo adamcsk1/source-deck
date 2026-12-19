@@ -59,12 +59,12 @@ private data class Pending(
     val restoring get() = replayUntil != null
 }
 
-private data class RejectedSwitch(val action: Recovery.Return, val inputs: List<Input>, val expiresAt: Long)
+private data class RejectedSwitch(val action: Recovery.Return, val expiresAt: Long)
 
 data class DeckState(
     val profile: Profile = Profile(),
     val phase: Phase = Phase.LOADING,
-    val inputs: List<Input> = emptyList(),
+    internal val knownInputs: List<Input> = emptyList(),
     val discovery: Discovery = Discovery.LOADING,
     val active: String? = null,
     val recovery: Recovery? = null,
@@ -84,6 +84,8 @@ data class DeckState(
     val recoveryStored get() = stored.pairing != null && !savingRecovery && profile.sameRecovery(stored)
     val savedAddress get() = stored.address.ifEmpty { null }
     val canForget get() = !wakeProtected && !hasDialog && recoveryStored && address == savedAddress
+    // Keep the last mapping for manual return, but only offer cards from the current connection.
+    val inputs = if (discovery == Discovery.CURRENT) knownInputs else emptyList()
     val home = profile.home?.takeIf { id -> inputs.any { it.id == id && it.hdmi } }
     val visible = inputs.filter {
         profile.showDisconnected || it.connected != false || it.id == home || it.id == active
@@ -264,7 +266,7 @@ class Deck(
         if (key == null) {
             clearPending()
             if (!screen.repairingWake) legacyPanel = false
-            screen = screen.copy(inputs = emptyList(), active = null)
+            screen = screen.copy(knownInputs = emptyList(), active = null)
         }
         val repairReason = screen.problem.takeIf { screen.repairingWake }
         screen = screen.copy(address = address, certificate = null, phase = Phase.CONNECTING, problem = repairReason)
@@ -353,7 +355,7 @@ class Deck(
             if (screen.repairingWake) wakeFailures = 0
             screen = screen.copy(
                 phase = Phase.READY, repairingWake = false, discovery = Discovery.LOADING, problem = null,
-                inputs = emptyList(), active = null,
+                active = null,
             )
             unexpired?.let { send(it.copy(retriesLeft = it.retriesLeft - 1)) }
         }
@@ -427,26 +429,24 @@ class Deck(
 
     private fun acceptInputs(inputs: List<Input>) {
         val active = screen.active?.takeIf { id -> inputs.any { it.id == id } }
-        screen = screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, inputs = inputs, active = active)
+        screen = screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
         foreground?.let(::acceptForeground)
     }
 
     private fun acceptForeground(appId: String?) {
         foreground = appId
-        val active = screen.inputs.foreground(appId)
-        screen = screen.copy(active = active?.id)
+        val observed = screen.knownInputs.foreground(appId)?.id
+        screen = screen.copy(active = observed.takeIf { screen.discovery == Discovery.CURRENT })
+        if (observed == null) return
         recentSwitch?.let { rejected ->
-            // A reauthenticated TV can announce departure before it returns the new port list.
-            val observed = if (screen.discovery == Discovery.CURRENT) active else rejected.inputs.foreground(appId)
-            if (observed?.id == rejected.action.away && rejected.action.home == screen.profile.home) {
+            if (observed == rejected.action.away && rejected.action.home == screen.profile.home) {
                 clearPending()
                 screen = screen.copy(recovery = rejected.action.copy(departed = true), problem = null)
                 return
             }
         }
         val recovery = screen.recovery as? Recovery.Return ?: return
-        if (active == null) return
-        if (active.id != recovery.home) screen = screen.copy(recovery = recovery.copy(departed = true))
+        if (observed != recovery.home) screen = screen.copy(recovery = recovery.copy(departed = true))
         else if (recovery.departed) cancelReturn()
     }
 
@@ -591,7 +591,7 @@ class Deck(
                 val action = screen.recovery as? Recovery.Return
                 if (sent && action != null && !action.departed) {
                     // webOS may announce the actual departure just after rejecting the switch.
-                    rejectedSwitch = RejectedSwitch(action, screen.inputs, nowMillis() + REJECTION_WINDOW)
+                    rejectedSwitch = RejectedSwitch(action, nowMillis() + REJECTION_WINDOW)
                 }
                 screen.copy(recovery = action?.takeIf { it.departed }, problem = Problem.SWITCH)
             }
@@ -624,7 +624,7 @@ class Deck(
         }
         legacyPanel = false
         screen = screen.copy(
-            phase = Phase.SETUP, inputs = emptyList(), active = null, recovery = null, repairingWake = false,
+            phase = Phase.SETUP, knownInputs = emptyList(), active = null, recovery = null, repairingWake = false,
             problem = null, certificate = null,
         )
     }
