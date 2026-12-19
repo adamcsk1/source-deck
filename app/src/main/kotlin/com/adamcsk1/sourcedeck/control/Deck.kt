@@ -730,6 +730,10 @@ class Deck(
             Operation.ScreenOff -> screen.copy(recovery = null, problem = Problem.SCREEN_OFF)
             Operation.ScreenOn -> screen.copy(problem = Problem.SCREEN_ON)
         }
+        // Failed discovery defers cached home reports while Return is in flight.
+        if (attempt.operation is Operation.Return && screen.discovery == Discovery.FAILED && foregroundReports.isNotEmpty()) {
+            resolveReturn()
+        }
         return null
     }
 

@@ -654,6 +654,49 @@ class DeckTest {
         assertEquals(listOf(stick.id), link.switches)
     }
 
+    @Test fun returnRejectionAfterDiscoveryFailureRechecksManualHome() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Rejected(WebOs.INPUTS))
+        assertTrue(state.hasDialog)
+        inject(Reply.Rejected("switch-2"))
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        inject(sources)
+        assertNull(recovery.value)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun returnRejectionAfterInputTimeoutStillAllowsLateCorrection() = runTest {
+        reconnectWithCachedHome()
+        advanceTimeBy(7_999)
+        deck.returnToFireTV()
+        advanceTimeBy(2)
+        assertTrue(state.hasDialog)
+        inject(Reply.Rejected("switch-2"))
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        inject(remapped)
+        assertEquals(game.id, state.away)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun returnRejectionBeforeDiscoveryFailureAlsoDismissesManualHome() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Rejected("switch-2"), Reply.Rejected(WebOs.INPUTS))
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun failedDiscoveryAndRejectedReturnStillOfferRetryWhenAway() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Rejected(WebOs.INPUTS), Reply.Rejected("switch-2"))
+        assertEquals(game.id, state.away)
+        assertEquals(Problem.SWITCH, state.problem)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id, stick.id), link.switches)
+    }
+
     @Test fun discoveryDropsConfirmedInputIfPortDisappears() = runTest {
         ready()
         deck.select(game.id)
