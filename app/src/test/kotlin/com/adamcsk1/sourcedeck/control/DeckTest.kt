@@ -8,7 +8,10 @@ import kotlinx.coroutines.test.*
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.EOFException
 import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.security.cert.CertificateException
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
@@ -801,6 +804,34 @@ class DeckTest {
         assertTrue(link.commands.first().getString("uri").endsWith("turnOnScreen"))
     }
 
+    @Test fun tlsHandshakeTransportFailuresRetryWithoutDiscardingWakeOrPin() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        listOf(EOFException(), SocketException(), SocketTimeoutException()).forEachIndexed { index, cause ->
+            link.replies.close(SSLHandshakeException("interrupted").apply { initCause(cause) })
+            runCurrent()
+            assertEquals(Problem.UNREACHABLE, state.problem)
+            assertFalse(state.repairingWake)
+            advanceTimeBy((1_000L shl index) + 1)
+            assertEquals(index + 2, links.size)
+            assertEquals("pin", link.pin)
+            assertTrue(link.commands.isEmpty())
+        }
+        inject(registered)
+        assertTrue(link.commands.first().getString("uri").endsWith("turnOnScreen"))
+    }
+
+    @Test fun certificateFailureTakesPrecedenceOverNestedTransportFailure() = runTest {
+        ready()
+        val error = SSLHandshakeException("verification failed")
+        error.initCause(CertificateException("unverified", EOFException()))
+        link.replies.close(error)
+        advanceTimeBy(10_000)
+        assertEquals(Problem.CERTIFICATE, state.problem)
+        assertEquals(1, links.size)
+    }
+
     @Test fun peerVerificationAndWrappedPinFailuresNeverRetry() = runTest {
         ready()
         link.replies.close(SSLPeerUnverifiedException("unverified"))
@@ -899,6 +930,39 @@ class DeckTest {
         assertEquals("old-pin", store.saved.pairing!!.fingerprint)
         inject(registered, home, sources)
         assertEquals("pin", store.saved.pairing!!.fingerprint)
+    }
+
+    @Test fun rotatedKeyIsUsedEvenIfFirstPostRegistrationSendFails() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        link.close()
+        advanceTimeBy(1_001)
+        link.writable = false
+        inject(Reply.Registered("rotated"))
+        assertEquals("rotated", store.saved.pairing?.key)
+        advanceTimeBy(2_001)
+        assertEquals("rotated", link.key)
+        assertEquals("pin", link.pin)
+        assertTrue(link.commands.isEmpty())
+        inject(Reply.Registered(null))
+        assertTrue(link.commands.first().getString("uri").endsWith("turnOnScreen"))
+    }
+
+    @Test fun sameTvRenewalSurvivesRejectedDiscoveryAndRestart() = runTest {
+        ready()
+        deck.customize(game.id, Customization("Console"))
+        deck.connect(address, pairAgain = true)
+        runCurrent()
+        assertNull(link.key)
+        inject(Reply.Prompt, Reply.Registered("renewed"), Reply.Rejected(WebOs.INPUTS))
+        assertEquals(Problem.INPUTS, state.problem)
+        assertEquals("renewed", store.saved.pairing?.key)
+        start()
+        assertEquals("renewed", link.key)
+        inject(Reply.Registered(null), sources)
+        assertEquals(stick.id, state.home)
+        assertEquals("Console", state.title(game))
     }
 
     @Test fun failedAddressChangesNeverReplaceTrustedPinOrCards() = runTest {

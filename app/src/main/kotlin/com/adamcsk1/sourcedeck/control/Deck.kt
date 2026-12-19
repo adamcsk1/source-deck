@@ -4,8 +4,11 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.EOFException
 import java.io.IOException
 import java.net.ProtocolException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.security.cert.CertificateException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -27,10 +30,13 @@ enum class Problem {
 
 private fun IOException.connectionProblem(): Problem {
     val causes = generateSequence<Throwable>(this) { it.cause }
-    val certificateFailure = causes.any {
-        it is SSLHandshakeException || it is SSLPeerUnverifiedException || it is CertificateException
+    return when {
+        causes.any { it is SSLPeerUnverifiedException || it is CertificateException } -> Problem.CERTIFICATE
+        // TLS providers also wrap transport drops before a certificate arrives in SSLHandshakeException.
+        causes.any { it is EOFException || it is SocketException || it is SocketTimeoutException } -> Problem.UNREACHABLE
+        causes.any { it is SSLHandshakeException } -> Problem.CERTIFICATE
+        else -> Problem.UNREACHABLE
     }
-    return if (certificateFailure) Problem.CERTIFICATE else Problem.UNREACHABLE
 }
 
 private sealed interface Operation {
@@ -225,8 +231,7 @@ class Deck(
                             screen = screen.copy(phase = Phase.VERIFYING, certificate = peer.fingerprint)
                             return@launch
                         }
-                        runSession(socket, pin, clientKey) {
-                            clientKey = screen.profile.pairing?.key
+                        runSession(socket, pin, clientKey, authenticated = { clientKey = it }) {
                             stable = launch {
                                 delay(30_000)
                                 retries = 0
@@ -261,7 +266,13 @@ class Deck(
         pending = pending?.takeIf { it.restoring && it.retriesLeft > 0 }?.copy(request = null)
     }
 
-    private suspend fun runSession(socket: TvLink, pin: String, clientKey: String?, ready: () -> Unit): Problem {
+    private suspend fun runSession(
+        socket: TvLink,
+        pin: String,
+        clientKey: String?,
+        authenticated: (String) -> Unit,
+        ready: () -> Unit,
+    ): Problem {
         val registered = withTimeoutOrNull(60_000) {
             for (reply in socket.replies) {
                 when (reply) {
@@ -278,14 +289,16 @@ class Deck(
             throw IOException("TV disconnected during registration")
         } ?: return Problem.PAIRING
         val key = registered.key ?: clientKey ?: return Problem.PAIRING
+        authenticated(key)
         val previous = screen.profile.takeIf { it.address == screen.address && it.pairing?.fingerprint == pin }
         val candidate = if (previous != null && previous.pairing?.key == key) previous
             else (previous ?: Profile(screen.address)).copy(pairing = Pairing(pin, key))
+        // The TV may already have revoked its old key. Only a new identity must wait for discovery.
+        if (previous != null && candidate != previous) save(candidate)
         link = socket
         val recovering = screen.hasDialog
         if (recovering) {
             // A paired TV can restore the panel or the verified port without listing any inputs.
-            if (candidate != screen.profile) save(candidate)
             if (screen.repairingWake) wakeFailures = 0
             screen = screen.copy(
                 phase = Phase.READY, repairingWake = false, discovery = Discovery.LOADING, problem = null,
