@@ -13,6 +13,7 @@ import javax.net.ssl.SSLPeerUnverifiedException
 private const val INPUT_TIMEOUT = 8_000L
 private const val COMMAND_TIMEOUT = 8_000L
 private const val MAX_RETRIES = 3
+private const val WAKE_FAILURE_LIMIT = 2
 
 enum class Phase { LOADING, SETUP, CONNECTING, VERIFYING, PAIRING, READY, OFFLINE, FORGETTING, STALE }
 
@@ -42,7 +43,6 @@ private sealed interface Operation {
 private data class Pending(
     val operation: Operation,
     val request: String? = null,
-    val retryingWake: Boolean = false,
     val timedOut: Boolean = false,
     val retriesLeft: Int = MAX_RETRIES,
 ) {
@@ -103,6 +103,7 @@ class Deck(
     private var link: TvLink? = null
     private var foreground: String? = null
     private var legacyPanel = false
+    private var wakeFailures = 0
     private var nextRequest = 0L
     private var pending: Pending? = null
     private var rejectedSwitch: Recovery.Return? = null
@@ -207,12 +208,13 @@ class Deck(
             if (!screen.repairingWake) legacyPanel = false
             screen = screen.copy(inputs = emptyList(), active = null)
         }
-        screen = screen.copy(address = address, certificate = null, phase = Phase.CONNECTING, problem = null)
+        val repairReason = screen.problem.takeIf { screen.repairingWake }
+        screen = screen.copy(address = address, certificate = null, phase = Phase.CONNECTING, problem = repairReason)
         connection = scope.launch {
             var retries = 0
             var clientKey = key
             while (isActive) {
-                screen = screen.copy(phase = Phase.CONNECTING, problem = null)
+                screen = screen.copy(phase = Phase.CONNECTING, problem = repairReason.takeIf { screen.repairingWake })
                 foreground = null
                 var stable: Job? = null
                 val issue = try {
@@ -241,10 +243,11 @@ class Deck(
                     stable?.cancel()
                 }
                 disconnect()
-                val repair = screen.wakeDialog && (screen.repairingWake || issue != Problem.UNREACHABLE)
+                val retry = issue == Problem.UNREACHABLE && clientKey != null && retries < MAX_RETRIES
+                val repair = screen.wakeDialog && (screen.repairingWake || !retry)
                 if (repair) clearPending()
                 screen = screen.copy(phase = Phase.OFFLINE, problem = issue, repairingWake = repair)
-                if (issue != Problem.UNREACHABLE || clientKey == null || retries >= MAX_RETRIES) break
+                if (!retry) break
                 delay(1_000L shl retries++)
             }
         }
@@ -263,7 +266,11 @@ class Deck(
             for (reply in socket.replies) {
                 when (reply) {
                     is Reply.Registered -> return@withTimeoutOrNull reply
-                    Reply.Prompt -> screen = screen.copy(phase = Phase.PAIRING)
+                    Reply.Prompt -> {
+                        // Approval on the LG remote does not authorize replaying an earlier OK.
+                        clearPending()
+                        screen = screen.copy(phase = Phase.PAIRING, repairingWake = screen.wakeDialog)
+                    }
                     is Reply.Rejected -> if (reply.request == WebOs.REGISTER) return@withTimeoutOrNull null
                     else -> continue
                 }
@@ -279,8 +286,9 @@ class Deck(
         if (recovering) {
             // A paired TV can restore the panel or the verified port without listing any inputs.
             if (candidate != screen.profile) save(candidate)
+            if (screen.repairingWake) wakeFailures = 0
             screen = screen.copy(
-                phase = Phase.READY, repairingWake = false, discovery = Discovery.LOADING,
+                phase = Phase.READY, repairingWake = false, discovery = Discovery.LOADING, problem = null,
                 inputs = emptyList(), active = null,
             )
             pending?.let { send(it.operation, it.retriesLeft - 1) }
@@ -423,6 +431,7 @@ class Deck(
     fun turnScreenOff() {
         if (!storage.current) return
         if (screen.phase != Phase.READY || screen.home == null || !screen.recoveryStored || screen.hasDialog || pending != null) return
+        wakeFailures = 0
         screen = screen.copy(recovery = Recovery.Wake(legacyPanel))
         send(Operation.ScreenOff)
     }
@@ -432,6 +441,7 @@ class Deck(
     }
 
     private fun restore(operation: Operation) {
+        if (screen.phase == Phase.PAIRING) return
         val attempt = pending
         if (attempt?.restoring == true && !attempt.timedOut && screen.phase != Phase.OFFLINE) return
         if (screen.phase == Phase.READY) send(operation)
@@ -444,7 +454,6 @@ class Deck(
     private fun send(operation: Operation, retriesLeft: Int = MAX_RETRIES) {
         if (!storage.current) return
         clearPending()
-        val retryingWake = operation == Operation.ScreenOn && screen.problem == Problem.SCREEN_ON
         screen = screen.copy(problem = null)
         val prefix = when (operation) {
             is Operation.Switch, is Operation.Return -> "switch-"
@@ -456,7 +465,7 @@ class Deck(
             is Operation.Return -> WebOs.switch(request, operation.home)
             else -> WebOs.screen(request, on = operation == Operation.ScreenOn, legacy = legacyPanel)
         }
-        val attempt = Pending(operation, request, retryingWake, retriesLeft = retriesLeft)
+        val attempt = Pending(operation, request, retriesLeft = retriesLeft)
         pending = attempt
         if (link?.send(message) != true) {
             // A refused enqueue is a dead link, not a TV rejection. Reuse the bounded reconnect loop.
@@ -465,6 +474,13 @@ class Deck(
         }
         deadline = scope.launch {
             delay(COMMAND_TIMEOUT)
+            if (needsWakeRepair(attempt)) {
+                connection?.cancel()
+                link = null
+                pending = null
+                screen = screen.copy(phase = Phase.OFFLINE, repairingWake = true, problem = Problem.SCREEN_TIMEOUT)
+                return@launch
+            }
             pending = if (attempt.restoring) attempt.copy(timedOut = true) else null
             screen = screen.copy(problem = if (screen.wakeDialog) Problem.SCREEN_TIMEOUT else Problem.TIMEOUT)
             if (attempt.restoring) {
@@ -473,6 +489,13 @@ class Deck(
                 pending = pending?.copy(retriesLeft = 0)
             }
         }
+    }
+
+    private fun needsWakeRepair(attempt: Pending): Boolean {
+        // A late rejection of a timed-out request is still just one failure.
+        if (attempt.operation != Operation.ScreenOn || attempt.timedOut) return false
+        wakeFailures++
+        return wakeFailures >= WAKE_FAILURE_LIMIT
     }
 
     private fun complete(request: String) {
@@ -491,10 +514,10 @@ class Deck(
         if (screen.wakeDialog && reply.missingService && !legacyPanel) {
             legacyPanel = true
             screen = screen.copy(recovery = Recovery.Wake(true))
-            send(attempt.operation)
+            send(attempt.operation, attempt.retriesLeft)
             return null
         }
-        if (attempt.retryingWake) return Problem.SCREEN_ON
+        if (needsWakeRepair(attempt)) return Problem.SCREEN_ON
         clearPending()
         screen = when (attempt.operation) {
             is Operation.Switch -> {
@@ -532,6 +555,10 @@ class Deck(
         connection?.cancel()
         clearPending()
         link = null
+        if (screen.repairingWake && screen.phase != Phase.OFFLINE) {
+            screen = screen.copy(phase = Phase.OFFLINE, certificate = null, problem = screen.problem ?: Problem.PAIRING)
+            return
+        }
         legacyPanel = false
         screen = screen.copy(
             phase = Phase.SETUP, inputs = emptyList(), active = null, recovery = null, repairingWake = false,

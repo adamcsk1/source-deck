@@ -309,6 +309,98 @@ class DeckTest {
         assertEquals(2, link.commands.size)
     }
 
+    @Test fun exhaustedTransportRetriesLeaveWakeInRepairWithoutQueuedOk() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        repeat(4) {
+            link.replies.close(IOException())
+            advanceTimeBy(5_000)
+        }
+        assertEquals(4, links.size)
+        assertEquals(Problem.UNREACHABLE, state.problem)
+        assertTrue(state.repairingWake)
+        deck.turnScreenOn()
+        runCurrent()
+        assertEquals(4, links.size)
+        deck.connect(address)
+        runCurrent()
+        inject(registered)
+        assertEquals(2, link.commands.size)
+        assertFalse(state.repairingWake)
+        assertNull(state.problem)
+        deck.turnScreenOn()
+        assertTrue(link.commands.last().getString("uri").endsWith("turnOnScreen"))
+    }
+
+    @Test fun consecutiveWakeDenialsSurviveTransportReconnect() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        inject(Reply.Rejected("screen-2"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, home, sources)
+        deck.turnScreenOn()
+        inject(Reply.Rejected("screen-3"))
+        assertTrue(state.repairingWake)
+        assertEquals(Problem.SCREEN_ON, state.problem)
+    }
+
+    @Test fun timedOutWakeAndItsLateDenialCountOnceThenSecondTimeoutOpensRepair() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        advanceTimeBy(8_001)
+        inject(Reply.Rejected("screen-2"))
+        assertFalse(state.repairingWake)
+        deck.turnScreenOn()
+        advanceTimeBy(8_001)
+        assertTrue(state.repairingWake)
+        assertTrue(link.closed)
+        assertEquals(Problem.SCREEN_TIMEOUT, state.problem)
+        assertNotNull(recovery.value)
+    }
+
+    @Test fun automaticPromptRequiresFreshOkAfterApprovalEvenWithoutRejection() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        link.close()
+        advanceTimeBy(1_001)
+        inject(Reply.Prompt)
+        assertTrue(state.repairingWake)
+        deck.turnScreenOn()
+        inject(Reply.Registered("renewed"))
+        assertEquals(2, link.commands.size)
+        assertTrue(state.wakeDialog)
+        assertFalse(state.repairingWake)
+        deck.turnScreenOn()
+        assertTrue(link.commands.last().getString("uri").endsWith("turnOnScreen"))
+    }
+
+    @Test fun cancellingRenewalPreservesLegacyWakeAndDoesNotReplayOldOk() = runTest {
+        ready()
+        deck.turnScreenOff()
+        inject(Reply.Rejected("screen-1", missingService = true), Reply.ScreenChanged("screen-legacy-2"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(Reply.Rejected(WebOs.REGISTER))
+        deck.connect(address, pairAgain = true)
+        runCurrent()
+        inject(Reply.Prompt)
+        deck.editConnection()
+        assertEquals(Phase.OFFLINE, state.phase)
+        assertTrue(state.repairingWake)
+        assertEquals(Recovery.Wake(true), recovery.value?.restore(store.saved))
+        deck.connect(address)
+        runCurrent()
+        inject(registered)
+        assertEquals(2, link.commands.size)
+        deck.turnScreenOn()
+        assertEquals("ssap://com.webos.service.tv.power/turnOnScreen", link.commands.last().getString("uri"))
+    }
+
     @Test fun cancellingReturnPreservesCertificateFailureAndReviewAction() = runTest {
         ready()
         deck.select(game.id)

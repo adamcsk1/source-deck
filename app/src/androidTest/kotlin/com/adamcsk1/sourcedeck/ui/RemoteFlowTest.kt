@@ -27,6 +27,7 @@ class RemoteFlowTest {
     private lateinit var deck: Deck
     private lateinit var tv: SimulatedTv
     private var rejectWake = false
+    private var prompt = false
     private var rejectDiscovery = false
     private var inputs = ports
     private val store = object : ProfileStore() {
@@ -42,7 +43,11 @@ class RemoteFlowTest {
     private inner class SimulatedTv(pin: String?) : TvLink {
         override val replies = Channel<Reply>(Channel.UNLIMITED)
         init {
-            replies.trySend(if (pin == null) Reply.Certificate("a".repeat(64)) else Reply.Registered("paired"))
+            replies.trySend(when {
+                pin == null -> Reply.Certificate("a".repeat(64))
+                prompt -> Reply.Prompt
+                else -> Reply.Registered("paired")
+            })
         }
 
         override fun send(message: String): Boolean {
@@ -118,6 +123,26 @@ class RemoteFlowTest {
         assertEquals(listOf("turnOffScreen", "turnOnScreen", "turnOnScreen"), commands)
         press(KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Screen On").assertDoesNotExist()
+    }
+
+    @Test fun backDuringAutomaticRenewalKeepsRepairAndRequiresNewScreenOnPress() {
+        launch()
+        press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Screen On").assertIsFocused()
+        ui.runOnIdle {
+            prompt = true
+            deck.connect(store.saved.address)
+        }
+        ui.onNodeWithText("Approve on your TV").assertExists()
+        press(KEYCODE_BACK)
+        ui.onNodeWithText("Restore screen control").assertExists()
+        ui.onNodeWithText("Try again").assertIsFocused()
+        ui.runOnIdle { prompt = false }
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Screen On").assertIsFocused()
+        assertEquals(listOf("turnOffScreen"), commands)
+        press(KEYCODE_DPAD_CENTER)
+        assertEquals(listOf("turnOffScreen", "turnOnScreen"), commands)
     }
 
     @Test fun freshOkReturnsAndBackDismissesWithoutAnExtraSwitch() {

@@ -169,8 +169,11 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
             Phase.OFFLINE -> if (state.repairingWake) "Restore screen control" else "Can’t connect"
             else -> "Connecting…"
         },
-        description = state.problem?.message()
-            ?: "Accept any connection request on your LG TV using the LG remote.",
+        description = when {
+            !offline -> "Accept any connection request on your LG TV using the LG remote."
+            state.problem == Problem.SCREEN_TIMEOUT -> "The TV did not confirm that the screen is on. Reconnect to try again."
+            else -> state.problem?.message().orEmpty()
+        },
         extra = {
             Caption("LG webOS  ·  ${state.address}", Mint)
             if (state.repairingWake) Caption("Use the LG remote to wake the TV. After reconnecting, press OK on Screen On.")
