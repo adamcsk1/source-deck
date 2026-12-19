@@ -1,6 +1,7 @@
 package com.adamcsk1.sourcedeck.ui
 
 import android.view.KeyEvent.*
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertIsFocused
@@ -89,6 +90,22 @@ class RemoteFlowTest {
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(code)
             ui.waitForIdle()
         }
+    }
+
+    @Test fun networkDenialKeepsRetryAndSettingsReachableByRemote() {
+        val denied = mutableStateOf(false)
+        var settingsOpened = false
+        ui.setContent {
+            MaterialTheme {
+                NetworkAccess(denied.value, request = { denied.value = true }, settings = { settingsOpened = true })
+            }
+        }
+        ui.onNodeWithText("Allow access").assertIsFocused()
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Access was denied", substring = true).assertExists()
+        ui.onNodeWithText("Allow access").assertIsFocused()
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        assertTrue(settingsOpened)
     }
 
     @Test fun failedWakeKeepsOnlyScreenOnFocusedEvenAfterBack() {

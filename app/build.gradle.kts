@@ -31,7 +31,7 @@ android {
     defaultConfig {
         applicationId = "com.adamcsk1.sourcedeck"
         minSdk = 25
-        targetSdk = 36
+        targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = versionCodeTimestamp
         versionName = appVersionName.get()

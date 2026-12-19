@@ -49,6 +49,24 @@ fun SplitScreen(
 }
 
 @Composable
+fun NetworkAccess(denied: Boolean, request: () -> Unit, settings: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(36.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Brand()
+        Heading("Local network access")
+        Caption(
+            if (denied) "Access was denied. Try again or allow Nearby devices in App settings."
+            else "Allow Nearby devices so SourceDeck can connect to your LG TV on this network.",
+        )
+        Action("Allow access", Modifier.initialFocus(), primary = true, onClick = request)
+        Action("App settings", onClick = settings)
+    }
+}
+
+@Composable
 fun AddressScreen(state: DeckState, connect: (String) -> Unit) {
     var ip by remember { mutableStateOf(state.address) }
     var error by remember(state.problem) { mutableStateOf(state.problem) }

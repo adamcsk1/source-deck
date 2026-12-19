@@ -8,7 +8,7 @@ SourceDeck is a Fire TV remote interface for switching external inputs on an LG 
 
 Use an Android-based Fire TV running Fire OS 6 or later and an LG webOS TV with secure network control (WebSocket port 3001). Connect the Fire TV to an HDMI port and put both devices on the same local network.
 
-1. Open SourceDeck on the Fire TV. Enter the LG TV's private IPv4 address and select **Connect**.
+1. Open SourceDeck on the Fire TV. On Android 17 or later, select **Allow access** and grant **Nearby devices** so SourceDeck can reach the TV. If you previously denied access, use **App settings** to grant it. Enter the LG TV's private IPv4 address and select **Connect**.
 2. Compare the SHA-256 fingerprint with the certificate obtained independently from the TV (see below). Select **Fingerprint matches** only if all digits match.
 3. Approve the connection prompt on the LG TV with the LG remote. If the prompt doesn't appear, check that mobile TV control is enabled on the TV.
 4. Check **Settings > Fire TV input**. SourceDeck remembers the initial HDMI port on first setup. If webOS doesn't report it, select the Fire TV port manually.
