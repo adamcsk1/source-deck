@@ -50,13 +50,15 @@ private sealed interface Operation {
     data object ScreenOn : Operation
 }
 
+private enum class ReturnProgress { WAITING, HOME_REPORTED, MANUAL_CHANGE }
+
 private data class Pending(
     val operation: Operation,
     val replayUntil: Long? = null,
     val request: String? = null,
     val timedOut: Boolean = false,
     val retriesLeft: Int = MAX_RETRIES,
-    val homeReported: Boolean = false,
+    val returnProgress: ReturnProgress = ReturnProgress.WAITING,
 ) {
     val restoring get() = replayUntil != null
 }
@@ -363,7 +365,9 @@ class Deck(
         link = null
         ackTimeout?.cancel()
         // Only replay an explicit OK to restore, never a switch away or a screen-off request.
-        pending = unexpired?.takeIf { it.restoring && it.retriesLeft > 0 }?.copy(request = null)
+        pending = unexpired?.takeIf {
+            it.restoring && it.retriesLeft > 0 && it.returnProgress != ReturnProgress.MANUAL_CHANGE
+        }?.copy(request = null)
     }
 
     private suspend fun runSession(
@@ -507,7 +511,9 @@ class Deck(
         val action = trackedRecovery(receivedAt) as? Recovery.Return ?: return
         if (appId == null) return
         val attempt = pending
-        if (attempt?.operation is Operation.Return && receivedAt >= checkNotNull(attempt.replayUntil) - RECOVERY_WINDOW) {
+        if (attempt?.operation is Operation.Return && attempt.returnProgress != ReturnProgress.MANUAL_CHANGE &&
+            receivedAt >= checkNotNull(attempt.replayUntil) - RECOVERY_WINDOW
+        ) {
             // A later input selection supersedes retries, but the live request can still be acknowledged.
             val input = observed ?: replayGuardInputs.foreground(appId)?.id
             if (input == action.home) {
@@ -515,8 +521,10 @@ class Deck(
                     val prior = it.cachedInput ?: replayGuardInputs.foreground(it.appId)?.id
                     prior != null && prior != action.home
                 }
-                if (departed) pending = attempt.copy(homeReported = true)
-            } else if (input != null && attempt.homeReported) pending = attempt.copy(retriesLeft = 0)
+                if (departed) pending = attempt.copy(returnProgress = ReturnProgress.HOME_REPORTED)
+            } else if (input != null && attempt.returnProgress == ReturnProgress.HOME_REPORTED) {
+                pending = attempt.copy(returnProgress = ReturnProgress.MANUAL_CHANGE)
+            }
         }
         rememberForeground(ForegroundReport(appId, receivedAt, observed), action)
         if (screen.discovery != Discovery.LOADING) return resolveReturn()
@@ -724,8 +732,10 @@ class Deck(
     }
 
     private fun complete(request: String) {
-        val operation = pending?.takeIf { it.request == request }?.operation ?: return
+        val attempt = pending?.takeIf { it.request == request } ?: return
         clearPending()
+        if (attempt.returnProgress == ReturnProgress.MANUAL_CHANGE) return dismissReturn()
+        val operation = attempt.operation
         // A delayed input list must not reapply a foreground observation from before this switch.
         if (operation is Operation.Switch || operation is Operation.Return) foreground = null
         screen = when (operation) {

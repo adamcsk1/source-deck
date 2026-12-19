@@ -701,6 +701,37 @@ class DeckTest {
         assertEquals(listOf(stick.id), link.switches)
     }
 
+    @Test fun lateReturnSuccessKeepsNewerManualInputSelectable() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Foreground(av.appId), Reply.Switched("switch-2"), sources)
+        assertEquals(av.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+        deck.select(stick.id)
+        assertEquals(listOf(stick.id, stick.id), link.switches)
+    }
+
+    @Test fun lateSuccessClearsTimeoutWithoutReplacingManualInput() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Sources(listOf(game, av)), Reply.Foreground(av.appId))
+        advanceTimeBy(8_001)
+        assertEquals(Problem.TIMEOUT, state.problem)
+        inject(Reply.Switched("switch-2"))
+        assertEquals(av.id, state.active)
+        assertNull(state.problem)
+        assertNull(recovery.value)
+        inject(sources)
+        assertEquals(av.id, state.active)
+    }
+
+    @Test fun preOkManualInputCannotOverrideConfirmedReturn() = runTest {
+        returnDuringDiscovery()
+        inject(home.copy(receivedAt = 1_000), Reply.Foreground(av.appId, receivedAt = 1_000))
+        inject(Reply.Switched("switch-2"), sources)
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+    }
+
     @Test fun rejectedReturnKeepsHomeReportForDelayedInputList() = runTest {
         ready()
         deck.select(game.id)
