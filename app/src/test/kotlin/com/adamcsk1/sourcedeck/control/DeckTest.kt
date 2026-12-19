@@ -793,6 +793,58 @@ class DeckTest {
         assertFalse(state.hasDialog)
     }
 
+    @Test fun cardCommitJustBeforeAuthenticationCannotSwallowQueuedWake() = runTest {
+        ready()
+        val editor = deck
+        start(MutableStateFlow(null))
+        inject(registered, home, sources)
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        link.close()
+        advanceTimeBy(1_001)
+        editor.toggleDisconnected()
+        inject(registered, home, sources)
+        assertFalse(state.profile.showDisconnected)
+        assertTrue(link.commands.first().getString("uri").endsWith("turnOnScreen"))
+        deck.turnScreenOn()
+        assertEquals(3, link.commands.size)
+        inject(Reply.ScreenChanged("screen-3"))
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun cardCommitJustBeforeAuthenticationKeepsReturnRetryableAfterEightSeconds() = runTest {
+        ready()
+        val editor = deck
+        start(MutableStateFlow(null))
+        inject(registered, home, sources)
+        deck.select(game.id)
+        deck.returnToFireTV()
+        link.close()
+        advanceTimeBy(1_001)
+        editor.customize(game.id, Customization("Console"))
+        inject(registered, away, sources)
+        assertEquals("Console", state.title(game))
+        assertEquals(listOf(stick.id), link.switches)
+        advanceTimeBy(8_001)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id, stick.id), link.switches)
+    }
+
+    @Test fun portChangeJustBeforeAuthenticationStillBlocksQueuedReturn() = runTest {
+        ready()
+        val editor = deck
+        start(MutableStateFlow(null))
+        inject(registered, home, sources)
+        deck.select(game.id)
+        deck.returnToFireTV()
+        link.close()
+        advanceTimeBy(1_001)
+        editor.chooseHome(game.id)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        assertEquals(Phase.STALE, state.phase)
+    }
+
     @Test fun disconnectBeforeExpiryCannotReplayReturnAfterSlowRegistration() = runTest {
         ready()
         deck.select(game.id)

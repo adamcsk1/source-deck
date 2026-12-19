@@ -134,7 +134,7 @@ class Deck(
             storage.watch {
                 // load() reads the latest revision under the writer lock before validating task recovery.
                 if (screen.phase == Phase.LOADING) return@watch
-                if (refreshCards()) return@watch
+                if (ensureCurrentProfile()) return@watch
                 connection?.cancel()
                 clearPending()
                 link = null
@@ -171,7 +171,9 @@ class Deck(
         load()
     }
 
-    private fun refreshCards(): Boolean {
+    // Registration or a fresh OK can run before the profile observer sees a committed edit.
+    private fun ensureCurrentProfile(): Boolean {
+        if (storage.current) return true
         val profile = screen.profile
         val stored = screen.stored
         if (!profile.sameTvAndPort(stored)) return false
@@ -232,7 +234,7 @@ class Deck(
     }
 
     private fun startConnection(address: String, pin: String?, key: String?) {
-        if (!storage.current) return
+        if (!ensureCurrentProfile()) return clearPending()
         if (screen.phase == Phase.FORGETTING || screen.phase == Phase.LOADING || screen.storageFailure == StorageFailure.LOAD) return
         if (screen.hasDialog && (address != screen.profile.address || key == null && !screen.repairingWake)) return
         if (!isLocalAddress(address)) {
@@ -499,8 +501,8 @@ class Deck(
     }
 
     private fun send(command: Pending) {
-        if (!storage.current) return
         clearPending()
+        if (!ensureCurrentProfile()) return
         screen = screen.copy(problem = null)
         val operation = command.operation
         val prefix = when (operation) {
