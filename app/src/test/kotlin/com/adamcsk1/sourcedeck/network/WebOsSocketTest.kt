@@ -52,13 +52,22 @@ class WebOsSocketTest {
         }
     }
 
-    @Test fun certificateProbeCannotSendRegistrationOrCommands() = runBlocking {
+    @Test fun certificateProbeStopsAtTlsBeforeAnyHttpUpgrade() = runBlocking {
         tv().use { server ->
             WebOsSocket("127.0.0.1", null, null, server.port).use { client ->
                 assertEquals(Reply.Certificate(pin), withTimeout(5_000) { client.replies.receive() })
                 assertFalse(client.send(WebOs.inputs()))
+                val failure = withTimeout(5_000) { client.replies.receiveCatching().exceptionOrNull() }
+                assertTrue(failure is SSLException)
             }
+            assertTrue(server.takeRequest(500, TimeUnit.MILLISECONDS)?.requestLine.isNullOrEmpty())
             assertNull(messages.poll(100, TimeUnit.MILLISECONDS))
+        }
+    }
+
+    @Test fun probeCannotBeConstructedWithCredentials() {
+        assertThrows(IllegalArgumentException::class.java) {
+            WebOsSocket("127.0.0.1", null, "stored")
         }
     }
 

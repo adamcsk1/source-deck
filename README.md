@@ -19,7 +19,7 @@ On a trusted computer with OpenSSL, use a trusted connection to the TV, preferab
 openssl s_client -connect 192.168.1.20:3001 -showcerts </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
 ```
 
-Compare the digits, ignoring spaces and colons. A second check over the same untrusted network cannot rule out interception. SourceDeck sends no registration or commands during the certificate check. It reconnects with the approved fingerprint before pairing.
+Compare the digits, ignoring spaces and colons. A second check over the same untrusted network cannot rule out interception. SourceDeck stops the initial TLS handshake after reading the certificate, before sending an HTTP request. It reconnects with the approved fingerprint before pairing.
 
 SourceDeck lists external inputs reported by webOS, not installed apps. Use **Settings > Source names & icons** to override a card on the Fire TV without renaming the input on the LG TV. Use **Refresh sources** after changing cables or renaming an input on the TV.
 
