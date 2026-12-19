@@ -24,7 +24,7 @@ object WebOs {
     const val FOREGROUND = "foreground"
     internal const val MAX_MESSAGE_BYTES = 64 * 1024
     private const val MAX_CONTAINERS = 192
-    private const val MAX_DEVICES = 64
+    internal const val MAX_DEVICES = 64
     private const val MAX_APP_ID = 256
     private const val MAX_KEY = 512
 

@@ -712,6 +712,53 @@ class DeckTest {
         assertEquals(listOf(stick.id), link.switches)
     }
 
+    @Test fun successivePartialListsRetainNewPortForReplayPrevention() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Sources(listOf(game, pc)), home, Reply.Sources(emptyList()))
+        inject(Reply.Foreground(pc.appId))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        inject(Reply.Foreground(pc.appId), Reply.Sources(listOf(game, stick, pc)))
+        assertEquals(pc.id, state.active)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun restoredNewPortSurvivesAnotherPartialListAndLateSuccess() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Sources(listOf(game, pc)))
+        val task = recreateTask()
+        inject(registered, Reply.Sources(listOf(game)))
+        deck.returnToFireTV()
+        inject(home, Reply.Foreground(pc.appId), Reply.Switched("switch-1"))
+        inject(Reply.Sources(listOf(game, stick, pc)))
+        assertEquals(pc.id, state.active)
+        assertNull(task.value)
+    }
+
+    @Test fun refreshingOriginalPortsCannotEraseThirdPortFromReplayGuard() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Sources(listOf(game, pc)), sources, Reply.Sources(emptyList()))
+        inject(home, Reply.Foreground(pc.appId))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun portChurnBoundsSavedMappingsWithoutLosingHome() = runTest {
+        returnDuringDiscovery()
+        val extras = (1..64).map { Input("AV_$it", "", "av.$it", true) }
+        inject(Reply.Sources(extras), Reply.Sources(listOf(game, pc)))
+        assertTrue(recovery.value!!.evidence!!.replayGuardInputs.size <= WebOs.MAX_DEVICES)
+        inject(home, Reply.Foreground(pc.appId))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+    }
+
     @Test fun ambiguousHomeSurvivesOverlayAndTaskRestoreUntilVerified() = runTest {
         returnDuringDiscovery()
         inject(home, Reply.Sources(listOf(game.copy(appId = stick.appId), stick)), Reply.Foreground("settings"))

@@ -493,15 +493,23 @@ class Deck(
 
     private fun List<Input>.identifies(action: Recovery.Return) = identifies(action.away) && identifies(action.home)
 
+    private fun retainReplayGuard(inputs: List<Input>, action: Recovery.Return) {
+        // Consecutive lists can omit different ports. Only keep missing mappings, newest usable one first.
+        val previous = screen.knownInputs
+        val known = previous.filter { previous.identifies(it.id) }
+        replayGuardInputs = (known + replayGuardInputs + previous.filter { it.appId == null })
+            .distinctBy { it.id }
+            .filterNot { inputs.identifies(it.id) }
+            .sortedBy { it.id != action.home && it.id != action.away }
+            .take(WebOs.MAX_DEVICES)
+    }
+
     private fun finishDiscovery(inputs: List<Input>?) {
         val remapping = screen.discovery == Discovery.CURRENT && screen.active == null
         screen = if (inputs == null) screen.copy(discovery = Discovery.FAILED) else {
             // An older mapping may veto an automatic switch, never confirm one.
             val action = trackedRecovery() as? Recovery.Return
-            if (action != null) {
-                if (inputs.identifies(action)) replayGuardInputs = emptyList()
-                else if (replayGuardInputs.isEmpty()) replayGuardInputs = screen.knownInputs
-            }
+            if (action != null) retainReplayGuard(inputs, action)
             val active = if (foreground != null) inputs.foreground(foreground?.appId)?.id
                 else screen.active?.takeIf { id -> inputs.any { it.id == id } }
             screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
