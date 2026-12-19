@@ -1044,9 +1044,77 @@ class DeckTest {
         inject(Reply.Sources(listOf(game, stick.copy(appId = game.appId))))
         assertNull(state.active)
         assertFalse(state.hasDialog)
+        assertNull(recovery.value!!.restore(store.saved))
+        deck.returnToFireTV()
+        assertTrue(link.switches.isEmpty())
+        inject(sources)
+        assertEquals(game.id, state.active)
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun missingPortRetainsTimelyDepartureAcrossReconnectAndOverlay() = runTest {
+        reconnectAfterRejection()
+        inject(away, Reply.Sources(listOf(stick)), Reply.Foreground("settings"))
+        assertFalse(state.hasDialog)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered, away, sources)
+        assertEquals(game.id, state.away)
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun emptyListCannotAuthorizeReplayOrLoseEvidenceOnTaskRestore() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        deck.returnToFireTV()
+        inject(Reply.Sources(emptyList()))
+        assertFalse(state.hasDialog)
+        advanceTimeBy(8_001)
+        assertNull(state.problem)
+        val task = recreateTask()
+        inject(registered, Reply.Rejected(WebOs.INPUTS))
+        assertFalse(state.hasDialog)
+        inject(sources)
+        assertEquals(Recovery.Return(game.id, stick.id, true), task.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun lateResolutionAfterMissingPortHonorsInterveningManualReturn() = runTest {
+        reconnectAfterRejection()
+        inject(away, Reply.Sources(listOf(stick)), home, Reply.Foreground("launcher"))
+        advanceTimeBy(2_000)
+        inject(sources)
+        assertFalse(state.hasDialog)
         assertNull(recovery.value)
         deck.returnToFireTV()
         assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun cancelWhileDepartureIsUnresolvedPreventsLaterReinstatement() = runTest {
+        reconnectAfterRejection()
+        inject(away, Reply.Sources(emptyList()))
+        advanceTimeBy(2_000)
+        deck.cancelReturn()
+        inject(sources)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+    }
+
+    @Test fun changingAndRestoringPortDoesNotReviveUnresolvedDeparture() = runTest {
+        reconnectAfterRejection()
+        val other = Input("HDMI_3", "PC", "tv.pc", true)
+        inject(away, Reply.Sources(listOf(stick, other)))
+        deck.chooseHome(other.id)
+        runCurrent()
+        deck.chooseHome(stick.id)
+        runCurrent()
+        inject(sources)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
     }
 
     @Test fun disprovedProvisionalReturnCannotTimeOutOverAnotherInput() = runTest {

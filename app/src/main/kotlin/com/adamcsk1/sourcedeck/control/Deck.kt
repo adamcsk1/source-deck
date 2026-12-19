@@ -555,14 +555,31 @@ class Deck(
         if (current) {
             if (action != null) rejectedSwitch = null
             else if (pending?.operation is Operation.Return) clearCommand()
-            clearReports()
+            if (action != null || rejected == null || !retainUnresolvedDeparture(rejected)) clearReports()
         }
         val reinstated = rejected != null && action != null && !screen.hasDialog
         screen = screen.copy(recovery = action, problem = if (reinstated) null else screen.problem)
     }
 
+    private fun retainUnresolvedDeparture(rejected: RejectedSwitch): Boolean {
+        val inputs = screen.knownInputs
+        val target = inputs.find { it.id == rejected.action.away }
+        if (inputs.foreground(target?.appId) != null) return false
+        val first = foregroundReports.indexOfFirst {
+            it.receivedAt < rejected.expiresAt && inputs.foreground(it.appId) == null
+        }
+        if (first < 0) return false
+        // Keep the original receipt time and subsequent home reports, but retire the superseded cache.
+        foregroundReports.subList(0, first).clear()
+        foregroundReports.replaceAll { it.copy(cachedInput = inputs.foreground(it.appId)?.id) }
+        saveRecovery()
+        return true
+    }
+
     fun chooseHome(id: String) {
-        if (screen.inputs.any { it.hdmi && it.id == id }) save(screen.profile.copy(home = id))
+        if (screen.inputs.none { it.hdmi && it.id == id }) return
+        if (screen.profile.home != id) cancelReturn()
+        save(screen.profile.copy(home = id))
     }
 
     fun customize(id: String, custom: Customization) {
