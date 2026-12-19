@@ -76,7 +76,7 @@ object WebOs {
         }
         val id = (message.opt("id") as? String).orEmpty()
         if (id.length > 64) return null
-        val type = message.optString("type")
+        val type = message.opt("type") as? String ?: return null
         val payload = message.optJSONObject("payload")
         if (type == "registered") {
             // Some webOS versions omit the ID. Never accept a conflicting ID or infer success from a stored key.
@@ -89,14 +89,20 @@ object WebOs {
             if (key != null && key.length > MAX_KEY) return Reply.Rejected(REGISTER)
             return Reply.Registered(key)
         }
+        if (type != "response" && type != "error") return null
         // webOS 4.x can report this error even though the legacy panel command succeeded.
-        if (id.startsWith("screen-legacy-") && payload?.optString("errorCode") == "POWER_ERROR_0005") {
+        if (id.startsWith("screen-legacy-") && payload?.opt("errorCode") == "POWER_ERROR_0005") {
             return Reply.ScreenChanged(id)
         }
-        if (type == "error" || payload?.optBoolean("returnValue", true) == false) {
+        val result = payload?.opt("returnValue")
+        if (type == "error" || result == false) {
             return Reply.Rejected(id, missingService = message.optString("error").startsWith("404 "))
         }
-        if (type != "response" || payload == null) return null
+        if (payload == null) return null
+        if (payload.has("returnValue") && result !is Boolean) {
+            // An invalid command acknowledgement proves neither success nor failure.
+            return if (id == INPUTS || id == FOREGROUND || id == REGISTER) Reply.Rejected(id) else null
+        }
         return when (id) {
             REGISTER -> Reply.Prompt
             INPUTS -> payload.optJSONArray("devices")?.takeIf { it.length() <= MAX_DEVICES }
@@ -104,7 +110,7 @@ object WebOs {
                 ?: Reply.Rejected(id)
             FOREGROUND -> Reply.Foreground(payload.appId())
             else -> when {
-                !payload.optBoolean("returnValue") -> null
+                result != true -> null
                 id.startsWith("switch-") -> Reply.Switched(id)
                 id.startsWith("screen-") -> Reply.ScreenChanged(id)
                 else -> null

@@ -133,6 +133,21 @@ class DeckTest {
         assertNull(state.active)
     }
 
+    @Test fun ambiguousCanonicalAppIdRequiresManualReturnPort() = runTest {
+        start()
+        enroll()
+        val app = "com.webos.app.hdmi1"
+        val duplicate = Reply.Sources(listOf(game.copy(appId = app), stick.copy(appId = app)))
+        inject(registered, Reply.Foreground(app), duplicate)
+        assertNull(store.saved.home)
+        assertNull(state.active)
+        deck.turnScreenOff()
+        assertFalse(state.hasDialog)
+        deck.chooseHome(stick.id)
+        runCurrent()
+        assertEquals(stick.id, store.saved.home)
+    }
+
     @Test fun onlyInitialForegroundCanIdentifyTheFireTv() = runTest {
         start()
         enroll()

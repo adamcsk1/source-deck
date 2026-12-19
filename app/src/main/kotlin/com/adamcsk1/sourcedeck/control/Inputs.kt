@@ -77,6 +77,7 @@ data class Input(
 
 fun List<Input>.foreground(appId: String?): Input? {
     if (appId.isNullOrBlank()) return null
-    return singleOrNull { it.appId == appId }
-        ?: singleOrNull { "com.webos.app.${it.id.replace("_", "")}".equals(appId, ignoreCase = true) }
+    val matches = filter { it.appId == appId }
+    if (matches.isNotEmpty()) return matches.singleOrNull()
+    return singleOrNull { "com.webos.app.${it.id.replace("_", "")}".equals(appId, ignoreCase = true) }
 }

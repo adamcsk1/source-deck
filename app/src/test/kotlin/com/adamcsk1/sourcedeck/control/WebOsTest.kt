@@ -95,6 +95,20 @@ class WebOsTest {
         assertNull(response("other", """{"returnValue":true}"""))
     }
 
+    @Test fun nonBooleanResultsCannotApproveDiscoveryOrCompleteCommands() {
+        for (result in listOf("0", "1", "null", "\"true\"", "\"false\"", "{}", "[]")) {
+            val payload = """{"returnValue":$result,"devices":[{"id":"HDMI_2"}],"appId":"tv.stick"}"""
+            for (id in listOf("inputs", "foreground", "pair")) {
+                assertEquals(Reply.Rejected(id), response(id, payload))
+            }
+            assertNull(response("screen-1", payload))
+            assertNull(response("switch-2", payload))
+        }
+        assertNull(WebOs.parse("""{"type":"event","id":"screen-legacy-1","payload":{"errorCode":"POWER_ERROR_0005"}}"""))
+        assertEquals(Reply.Sources(emptyList()), response("inputs", """{"devices":[]}"""))
+        assertEquals(Reply.ScreenChanged("screen-1"), response("screen-1", """{"returnValue":true}"""))
+    }
+
     @Test fun registrationRequiresCorrelatedSuccessEvenOnReconnect() {
         for (id in listOf("\"other\"", "\"\"", "null", "42")) {
             assertNull(WebOs.parse("""{"type":"registered","id":$id,"payload":{"client-key":"new"}}"""))
