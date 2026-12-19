@@ -739,6 +739,62 @@ class DeckTest {
         assertFalse(state.hasDialog)
     }
 
+    private fun TestScope.reconnectAfterRejection() {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered)
+    }
+
+    @Test fun timelyDepartureCanBeMappedAfterRejectionWindowCloses() = runTest {
+        reconnectAfterRejection()
+        inject(home)
+        assertFalse(state.hasDialog)
+        advanceTimeBy(999)
+        inject(home, remapped)
+        assertEquals(game.id, state.active)
+        assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun delayedListCannotQualifyDepartureReportedAtRejectionDeadline() = runTest {
+        reconnectAfterRejection()
+        inject(Reply.Foreground(av.appId))
+        advanceTimeBy(999)
+        inject(home, remapped)
+        assertEquals(game.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+    }
+
+    @Test fun freshListRetractsCachedDepartureThatWasActuallyHome() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        assertTrue(state.hasDialog)
+        inject(remapped)
+        assertEquals(stick.id, state.active)
+        assertNull(recovery.value)
+        deck.returnToFireTV()
+        assertTrue(link.switches.isEmpty())
+        inject(home)
+        assertEquals(game.id, state.away)
+    }
+
+    @Test fun ambiguousListRetractsProvisionalReturnAfterRejection() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        advanceTimeBy(2_000)
+        inject(Reply.Sources(listOf(game, stick.copy(appId = game.appId))))
+        assertNull(state.active)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+        deck.returnToFireTV()
+        assertTrue(link.switches.isEmpty())
+    }
+
     @Test fun rejectedSwitchWithFailedDiscoveryRecognizesManualReturnAfterWindow() = runTest {
         ready()
         deck.select(game.id)

@@ -61,6 +61,7 @@ private data class Pending(
 }
 
 private data class RejectedSwitch(val action: Recovery.Return, val expiresAt: Long)
+private data class ForegroundReport(val appId: String, val receivedAt: Long)
 
 data class DeckState(
     val profile: Profile = Profile(),
@@ -132,7 +133,7 @@ class Deck(
     private var connection: Job? = null
     private var link: TvLink? = null
     private var foreground: String? = null
-    private val foregroundReports = ArrayDeque<String>()
+    private val foregroundReports = ArrayDeque<ForegroundReport>()
     private var legacyPanel = false
     private var wakeFailures = 0
     private var nextRequest = 0L
@@ -140,7 +141,9 @@ class Deck(
     // Late success can still confirm the last request, but cannot authorize another send.
     private val unexpired get() = pending?.takeIf { it.replayUntil == null || nowMillis() < it.replayUntil }
     private var rejectedSwitch: RejectedSwitch? = null
-    private val recentSwitch get() = rejectedSwitch?.takeIf { nowMillis() < it.expiresAt }
+    private val unresolvedSwitch get() = rejectedSwitch?.takeIf { rejected ->
+        nowMillis() < rejected.expiresAt || foregroundReports.any { it.receivedAt < rejected.expiresAt }
+    }
     private var ackTimeout: Job? = null
 
     init {
@@ -200,7 +203,7 @@ class Deck(
         val stored = screen.stored
         if (!profile.sameTvAndPort(stored)) return false
         val rotating = profile.pairing?.key != stored.pairing?.key
-        val action = screen.recovery ?: recentSwitch?.action
+        val action = screen.recovery ?: unresolvedSwitch?.action
         if (!rotating && action == null) return false
         val latest = storage.refresh(stored, action) ?: return false
         // Never overwrite a newer key committed by another controller.
@@ -359,7 +362,7 @@ class Deck(
         // The TV may already have revoked its old key. Only a new identity must wait for discovery.
         if (previous != null && candidate != previous) save(candidate)
         link = socket
-        val recovering = screen.hasDialog || recentSwitch != null
+        val recovering = screen.hasDialog || unresolvedSwitch != null
         if (recovering) {
             // A paired TV can restore the panel or the verified port without listing any inputs.
             if (screen.repairingWake) wakeFailures = 0
@@ -448,28 +451,33 @@ class Deck(
         if (foregroundReports.isEmpty()) {
             screen.knownInputs.foreground(foreground)?.let { observeInput(it.id) }
         } else {
-            for (appId in foregroundReports) screen.knownInputs.foreground(appId)?.let { observeInput(it.id) }
+            for (report in foregroundReports) {
+                screen.knownInputs.foreground(report.appId)?.let { observeInput(it.id, report.receivedAt) }
+            }
             foregroundReports.clear()
+            // A cached match offered blind Return, but the refreshed mapping did not confirm it.
+            if (rejectedSwitch != null) screen = screen.copy(recovery = null)
         }
     }
 
     private fun acceptForeground(appId: String?) {
-        if (screen.discovery == Discovery.LOADING && appId != null && foregroundReports.lastOrNull() != appId) {
+        val receivedAt = nowMillis()
+        if (screen.discovery == Discovery.LOADING && appId != null && foregroundReports.lastOrNull()?.appId != appId) {
             if (foregroundReports.size == MAX_FOREGROUND_REPORTS) foregroundReports.removeFirst()
-            foregroundReports.addLast(appId)
+            foregroundReports.addLast(ForegroundReport(appId, receivedAt))
         }
         foreground = appId
         val observed = screen.knownInputs.foreground(appId)?.id
         screen = screen.copy(active = observed.takeIf { screen.discovery == Discovery.CURRENT })
-        if (observed != null) observeInput(observed)
+        if (observed != null) observeInput(observed, receivedAt)
     }
 
-    private fun observeInput(observed: String) {
-        recentSwitch?.let { rejected ->
-            if (observed == rejected.action.away && rejected.action.home == screen.profile.home) {
-                clearPending()
-                screen = screen.copy(recovery = rejected.action, problem = null)
-            }
+    private fun observeInput(observed: String, receivedAt: Long? = null) {
+        rejectedSwitch?.let { rejected ->
+            if (receivedAt == null || receivedAt >= rejected.expiresAt) return
+            if (observed != rejected.action.away || rejected.action.home != screen.profile.home) return
+            if (screen.discovery != Discovery.LOADING) rejectedSwitch = null
+            screen = screen.copy(recovery = rejected.action, problem = null)
         }
         if (screen.discovery == Discovery.LOADING) return
         val recovery = screen.recovery as? Recovery.Return ?: return
@@ -641,7 +649,7 @@ class Deck(
     }
 
     fun cancelReturn() {
-        if (screen.recovery !is Recovery.Return && recentSwitch == null) return
+        if (screen.recovery !is Recovery.Return && unresolvedSwitch == null) return
         clearPending()
         screen = screen.copy(recovery = null, problem = screen.problem.takeUnless { it == Problem.SWITCH || it == Problem.TIMEOUT })
     }
