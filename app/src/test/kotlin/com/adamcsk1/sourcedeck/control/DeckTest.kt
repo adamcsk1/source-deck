@@ -837,19 +837,132 @@ class DeckTest {
         assertTrue(link.switches.isEmpty())
     }
 
-    @Test fun cachedHomeCannotDismissReturnBeforeRemappedInputsArrive() = runTest {
+    private fun TestScope.reconnectWithCachedHome() {
         ready()
         deck.select(game.id)
         inject(away)
         link.close()
         advanceTimeBy(1_001)
         inject(registered, home)
+    }
+
+    @Test fun cachedHomeCannotDismissReturnBeforeRemappedInputsArrive() = runTest {
+        reconnectWithCachedHome()
         assertTrue(state.hasDialog)
         inject(remapped)
         assertEquals(game.id, state.active)
         assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
         deck.returnToFireTV()
         assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun lateRemapRestoresReturnDismissedByCachedHomeAtTimeout() = runTest {
+        reconnectWithCachedHome()
+        advanceTimeBy(8_000)
+        runCurrent()
+        assertEquals(Discovery.FAILED, state.discovery)
+        assertFalse(state.hasDialog)
+        inject(remapped)
+        assertEquals(game.id, state.active)
+        assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun disconnectBeforeListKeepsReturnCorrectableOnNextConnection() = runTest {
+        reconnectWithCachedHome()
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered, remapped, home)
+        assertEquals(game.id, state.active)
+        assertEquals(game.id, state.away)
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun permissionPromptKeepsUnverifiedReturnButRequiresFreshOk() = runTest {
+        reconnectWithCachedHome()
+        advanceTimeBy(8_001)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(Reply.Prompt, Reply.Registered("renewed"), remapped, home)
+        assertEquals(game.id, state.away)
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun cachedDepartureCannotDoubleAsReturnWhenLateListRemapsOneReport() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, Reply.Rejected(WebOs.INPUTS), away)
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+        inject(remapped)
+        assertEquals(stick.id, state.active)
+        assertEquals(Recovery.Return(game.id, stick.id), recovery.value?.restore(store.saved))
+        inject(home, away)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun staleTimeoutCannotConsumeInFlightReturnOrItsRejection() = runTest {
+        reconnectWithCachedHome()
+        advanceTimeBy(7_999)
+        deck.returnToFireTV()
+        inject(home)
+        advanceTimeBy(2)
+        assertTrue(state.hasDialog)
+        inject(remapped, Reply.Rejected("switch-2"))
+        assertEquals(Problem.SWITCH, state.problem)
+        assertEquals(game.id, state.active)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id, stick.id), link.switches)
+    }
+
+    @Test fun confirmedReturnBeforeLateRemapCannotReopen() = runTest {
+        reconnectWithCachedHome()
+        advanceTimeBy(7_999)
+        deck.returnToFireTV()
+        advanceTimeBy(2)
+        inject(Reply.Switched("switch-2"), remapped)
+        assertEquals(stick.id, state.active)
+        assertNull(recovery.value)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun cancelledReturnStaysClosedAfterFailedDiscoveryAndLateRemap() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away, Reply.Rejected(WebOs.INPUTS))
+        deck.cancelReturn()
+        inject(remapped)
+        assertNull(recovery.value)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun lateListCanStillValidateTimelyDepartureAfterRejectionAndTimeout() = runTest {
+        reconnectAfterRejection()
+        inject(home)
+        advanceTimeBy(8_001)
+        assertFalse(state.hasDialog)
+        inject(remapped)
+        assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun lateListCanStillDisproveRejectedSwitchAfterDiscoveryTimeout() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        advanceTimeBy(8_001)
+        assertTrue(state.hasDialog)
+        inject(remapped)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
     }
 
     @Test fun singleForegroundCannotCountAsDepartureAndReturnAcrossRemap() = runTest {

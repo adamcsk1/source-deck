@@ -27,7 +27,7 @@ SourceDeck lists external inputs reported by webOS, not installed apps. Use **Se
 
 - Use the D-pad to focus a card and press **OK** to switch.
 - Release the button. When you want to return, press **OK** once more on the **Fire TV remote**. The return button has focus even when you can't see it.
-- **Back** or **Cancel** dismisses the return dialog without sending another switch request. Switching back with the LG remote also dismisses it when webOS reports the change. After a reconnect, automatic dismissal may take up to eight seconds while SourceDeck refreshes the input list. You can still press **OK** immediately.
+- **Back** or **Cancel** dismisses the return dialog without sending another switch request. Switching back with the LG remote also dismisses it when webOS reports the change. After a reconnect, SourceDeck waits up to eight seconds for the input list before checking the last known mapping. If a late list shows that you're still on another input, the return button reappears. You can press **OK** as soon as the button is available.
 - Choose **Screen Off** to blank the LG panel while keeping the TV, audio and current input active. Release **OK** and press it again to wake the panel. **Screen On** is the only button in this dialog. If your TV denies screen control after an upgrade, select **Settings > Pair again**.
 - If pairing fails, the certificate changes, reconnect attempts run out, or two wake requests fail or time out, use the LG remote to wake the panel. **Restore screen control** lets you repair the connection. Pressing **Back** during renewal returns to repair. After approving a pairing prompt on the same TV, press **OK** again to send a new wake request. A replacement certificate never inherits the previous TV's wake request.
 
