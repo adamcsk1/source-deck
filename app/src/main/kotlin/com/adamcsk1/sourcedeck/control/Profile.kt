@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 class Pairing(val fingerprint: String, val key: String)
 
@@ -36,6 +37,7 @@ abstract class ProfileStore(private val file: Access = Access()) {
         internal val revision = MutableStateFlow<Revision?>(null)
         internal val changingRecovery = ConcurrentHashMap.newKeySet<Session>()
         internal val panels = MutableStateFlow<Map<Session, Panel>>(emptyMap())
+        internal val interruptedWakes = AtomicLong()
     }
 
     protected abstract suspend fun read(): Profile
@@ -43,6 +45,7 @@ abstract class ProfileStore(private val file: Access = Access()) {
 
     inner class Session {
         private var loaded = file.revision.value
+        private var interruptionsAtReservation = file.interruptedWakes.get()
         val current get() = loaded === file.revision.value
         val canDepart get() = file.changingRecovery.isEmpty() && current
         val wakeRequired get() = Panel.NEEDS_WAKE in file.panels.value.values
@@ -57,13 +60,22 @@ abstract class ProfileStore(private val file: Access = Access()) {
             }
         }
 
+        internal fun releasePanel() {
+            // Losing the controller is not a rejection of Screen Off. Invalidate queued confirmations.
+            if (this in file.panels.value) file.interruptedWakes.incrementAndGet()
+            setPanel(null)
+        }
+
         suspend fun watchPanel(changed: (Boolean) -> Unit) {
             file.panels.collect { changed(Panel.NEEDS_WAKE in it.values) }
         }
 
         // Reserve before queuing a write, including time spent waiting for an earlier card save.
         fun setChangingRecovery(changing: Boolean) {
-            if (changing) file.changingRecovery.add(this) else file.changingRecovery.remove(this)
+            if (changing) {
+                interruptionsAtReservation = file.interruptedWakes.get()
+                file.changingRecovery.add(this)
+            } else file.changingRecovery.remove(this)
         }
 
         suspend fun watch(invalidate: () -> Unit) {
@@ -96,6 +108,7 @@ abstract class ProfileStore(private val file: Access = Access()) {
             return file.lock.withLock {
                 if (expected !== file.revision.value) return false
                 if (deleting && file.panels.value.isNotEmpty()) return false
+                if (deleting && interruptionsAtReservation != file.interruptedWakes.get()) return false
                 // Activity teardown must not interrupt revision publication after a disk commit.
                 withContext(NonCancellable) {
                     write(profile)

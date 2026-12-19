@@ -147,7 +147,7 @@ class Deck(
             storage.watchPanel { needsWake ->
                 if (screen.wakeProtected != needsWake) screen = screen.copy(wakeProtected = needsWake)
             }
-        }.invokeOnCompletion { storage.setPanel(null) }
+        }.invokeOnCompletion { storage.releasePanel() }
         scope.launch {
             storage.watch {
                 // load() reads the latest revision under the writer lock before validating task recovery.

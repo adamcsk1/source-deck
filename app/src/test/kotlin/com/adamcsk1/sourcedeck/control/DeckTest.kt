@@ -2,6 +2,7 @@ package com.adamcsk1.sourcedeck.control
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
@@ -1743,6 +1744,56 @@ class DeckTest {
         inject(Reply.ScreenChanged("screen-2"))
         assertNotNull(store.saved.pairing)
         assertFalse(state.wakeDialog)
+    }
+
+    @Test fun closingScreenOffOwnerBeforeTimeoutRejectsForgetAndKeepsWakeRestorable() = runTest {
+        ready()
+        val other = deck
+        val task = MutableStateFlow<SavedRecovery?>(null)
+        val owner = TestScope(testScheduler)
+        owner.start(task)
+        inject(registered, home, sources)
+        deck.turnScreenOff()
+        other.forget(address)
+        advanceTimeBy(7_999)
+        assertEquals(Phase.FORGETTING, other.state.value.phase)
+        owner.backgroundScope.cancel()
+        runCurrent()
+        assertTrue(link.closed)
+        assertEquals(StorageFailure.DELETE, other.state.value.storageFailure)
+        assertEquals(Recovery.Wake(false), task.value?.restore(store.saved))
+        start(task)
+        inject(registered)
+        assertTrue(state.wakeDialog)
+        assertFalse(other.state.value.canForget)
+        deck.turnScreenOn()
+        inject(Reply.ScreenChanged("screen-1"))
+        assertNotNull(store.saved.pairing)
+        other.forget(address)
+        runCurrent()
+        assertEquals(Profile(), store.saved)
+    }
+
+    @Test fun ownerTeardownInvalidatesForgetQueuedBehindCardSave() = runTest {
+        ready()
+        val other = deck
+        val owner = TestScope(testScheduler)
+        owner.start(MutableStateFlow(null))
+        inject(registered, home, sources)
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        other.toggleDisconnected()
+        runCurrent()
+        deck.turnScreenOff()
+        assertTrue(state.wakeDialog)
+        other.forget(address)
+        owner.backgroundScope.cancel()
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(store.saved.showDisconnected)
+        assertNotNull(store.saved.pairing)
+        assertEquals(StorageFailure.DELETE, other.state.value.storageFailure)
     }
 
     @Test fun originalAddressAfterFailedReplacementReloadsItsPinAndCards() = runTest {
