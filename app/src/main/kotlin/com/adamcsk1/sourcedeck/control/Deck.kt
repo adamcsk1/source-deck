@@ -56,6 +56,7 @@ private data class Pending(
     val request: String? = null,
     val timedOut: Boolean = false,
     val retriesLeft: Int = MAX_RETRIES,
+    val homeReported: Boolean = false,
 ) {
     val restoring get() = replayUntil != null
 }
@@ -487,6 +488,16 @@ class Deck(
         screen = screen.copy(active = observed.takeIf { screen.discovery == Discovery.CURRENT })
         val action = trackedRecovery(receivedAt) as? Recovery.Return ?: return
         if (appId == null) return
+        val attempt = pending
+        if (attempt?.operation is Operation.Return && observed != null && screen.discovery != Discovery.CURRENT &&
+            receivedAt >= checkNotNull(attempt.replayUntil) - RECOVERY_WINDOW
+        ) {
+            // A later input selection supersedes retries, but the live request can still be acknowledged.
+            if (observed == action.home) {
+                val departed = action.departed || foregroundReports.any { it.cachedInput != null && it.cachedInput != action.home }
+                if (departed) pending = attempt.copy(homeReported = true)
+            } else if (attempt.homeReported) pending = attempt.copy(retriesLeft = 0)
+        }
         rememberForeground(ForegroundReport(appId, receivedAt, observed), action)
         if (screen.discovery != Discovery.LOADING) return resolveReturn()
         // Offer blind Return immediately, but wait for the refreshed list to confirm departure.
@@ -646,7 +657,7 @@ class Deck(
                 screen = screen.copy(phase = Phase.OFFLINE, repairingWake = true, problem = Problem.SCREEN_TIMEOUT)
                 return@launch
             }
-            pending = if (attempt.restoring) attempt.copy(timedOut = true) else null
+            pending = if (attempt.restoring) pending?.copy(timedOut = true) else null
             screen = screen.copy(problem = if (screen.wakeDialog) Problem.SCREEN_TIMEOUT else Problem.TIMEOUT)
         }
     }

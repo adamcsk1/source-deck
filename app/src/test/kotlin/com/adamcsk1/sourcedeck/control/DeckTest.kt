@@ -569,6 +569,73 @@ class DeckTest {
         assertNull(recovery.value)
     }
 
+    private fun TestScope.returnDuringDiscovery() {
+        ready()
+        deck.select(game.id)
+        inject(away, Reply.Switched("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun homeThenOtherInputBeforeDisconnectVetoesAutomaticReturn() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Foreground("settings"), Reply.Foreground(av.appId))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        inject(Reply.Foreground(av.appId), sources)
+        assertEquals(av.id, state.active)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun timeoutCannotRearmReturnAfterManualInputChange() = runTest {
+        returnDuringDiscovery()
+        inject(Reply.Rejected(WebOs.INPUTS), home, Reply.Foreground(av.appId))
+        advanceTimeBy(8_001)
+        link.close()
+        advanceTimeBy(39_998)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        inject(sources)
+        assertNull(recovery.value)
+    }
+
+    @Test fun overlayAfterCachedHomeAloneDoesNotCancelExplicitReturn() = runTest {
+        returnDuringDiscovery()
+        inject(home, Reply.Foreground("com.webos.app.launcher"))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun staleHomeBeforeFirstDepartureDoesNotVetoReplay() = runTest {
+        ready()
+        deck.select(game.id)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered)
+        deck.returnToFireTV()
+        inject(home, away)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun delayedReportsFromBeforeOkCannotVetoReplay() = runTest {
+        returnDuringDiscovery()
+        inject(home.copy(receivedAt = 1_000), Reply.Foreground(av.appId, receivedAt = 1_000))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
     @Test fun rejectedReturnKeepsHomeReportForDelayedInputList() = runTest {
         ready()
         deck.select(game.id)
