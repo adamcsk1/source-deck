@@ -9,7 +9,12 @@ sealed interface Recovery : Serializable {
     data class Wake(val legacy: Boolean) : Recovery
 }
 
-internal data class ForegroundReport(val appId: String, val receivedAt: Long, val cachedInput: String?) : Serializable
+internal data class ForegroundReport(
+    val appId: String,
+    val receivedAt: Long,
+    val cachedInput: String?,
+    val beforeReturn: Boolean,
+) : Serializable
 
 internal data class ReturnEvidence(
     val original: Recovery.Return,

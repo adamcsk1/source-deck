@@ -843,6 +843,83 @@ class DeckTest {
         assertFalse(state.hasDialog)
     }
 
+    private fun TestScope.returnAfterManualSelection() {
+        reconnectWithCachedHome()
+        inject(Reply.Foreground(av.appId))
+        advanceTimeBy(100)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun earlierManualSelectionCannotSwallowReturnRejectionAfterList() = runTest {
+        returnAfterManualSelection()
+        inject(sources, Reply.Rejected("switch-2"))
+        assertEquals(av.id, state.active)
+        assertEquals(Problem.SWITCH, state.problem)
+        assertEquals(game.id, state.away)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id, stick.id), link.switches)
+    }
+
+    @Test fun earlierManualSelectionCannotEraseRejectionBeforeList() = runTest {
+        returnAfterManualSelection()
+        inject(Reply.Rejected("switch-2"), sources)
+        assertEquals(Problem.SWITCH, state.problem)
+        assertEquals(game.id, state.away)
+        deck.returnToFireTV()
+        inject(home)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun listAfterTaskRestoreKeepsRejectedReturnNewerThanManualSelection() = runTest {
+        returnAfterManualSelection()
+        inject(Reply.Rejected("switch-2"))
+        val task = recreateTask()
+        inject(registered, sources)
+        assertEquals(game.id, state.away)
+        assertEquals(state.recovery, task.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun preOkReportsDeliveredAfterOkCannotHideSuccessfulReturn() = runTest {
+        returnDuringDiscovery()
+        inject(home.copy(receivedAt = 1_000), Reply.Foreground(av.appId, receivedAt = 1_000))
+        inject(sources, Reply.Switched("switch-2"))
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun preOkHomeAndManualSelectionCannotCancelRetryOnDisconnect() = runTest {
+        returnAfterManualSelection()
+        inject(sources)
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun repeatedHomeAcrossOkStillBlocksReplayAfterNewManualSelection() = runTest {
+        reconnectWithCachedHome()
+        advanceTimeBy(1)
+        deck.returnToFireTV()
+        inject(home, Reply.Foreground(av.appId))
+        link.close()
+        advanceTimeBy(2_001)
+        inject(registered)
+        assertTrue(link.switches.isEmpty())
+        inject(sources)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun earlierManualSelectionInSameMillisecondCannotVetoFreshOk() = runTest {
+        reconnectWithCachedHome()
+        inject(Reply.Foreground(av.appId))
+        deck.returnToFireTV()
+        inject(sources, Reply.Switched("switch-2"))
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+    }
+
     @Test fun rejectedReturnKeepsHomeReportForDelayedInputList() = runTest {
         ready()
         deck.select(game.id)

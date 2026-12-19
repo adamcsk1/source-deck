@@ -527,7 +527,8 @@ class Deck(
         confirmHomeCard()
         val action = trackedRecovery(receivedAt) as? Recovery.Return ?: return
         if (appId == null) return
-        rememberForeground(ForegroundReport(appId, receivedAt, observed), action)
+        val beforeReturn = pending?.replayUntil?.let { receivedAt < it - RECOVERY_WINDOW } == true
+        rememberForeground(ForegroundReport(appId, receivedAt, observed, beforeReturn), action)
         guardReturnReplay()
         if (screen.discovery != Discovery.LOADING) return resolveReturn()
         // Offer blind Return immediately, but wait for the refreshed list to confirm departure.
@@ -540,7 +541,6 @@ class Deck(
         val operation = attempt.operation as? Operation.Return ?: return
         if (attempt.manualChange) return
         // A late list may identify an earlier report. Only a change *after* home vetoes retries.
-        val requestedAt = checkNotNull(attempt.replayUntil) - RECOVERY_WINDOW
         var departed = (rejectedSwitch?.action ?: returnBeforeFallback ?: screen.recovery as? Recovery.Return)?.departed == true
         var home = false
         for (report in foregroundReports) {
@@ -552,13 +552,14 @@ class Deck(
                     return
                 }
                 departed = true
-            } else if (departed && report.receivedAt >= requestedAt) home = true
+            } else if (departed && !report.beforeReturn) home = true
         }
     }
 
     private fun rememberForeground(report: ForegroundReport, action: Recovery.Return) {
         val reports = foregroundReports
-        if (reports.lastOrNull()?.appId == report.appId) return
+        val previous = reports.lastOrNull()
+        if (previous?.appId == report.appId && previous.beforeReturn == report.beforeReturn) return
         // Only the first occurrence can establish the earliest departure, and the last can prove return.
         val first = reports.indexOfFirst { it.appId == report.appId }
         if (first >= 0) {
@@ -592,6 +593,7 @@ class Deck(
         if (!current) returnBeforeFallback = action
         var unresolved = -1
         var beforeUnresolved: Recovery.Return? = null
+        var returned = false
         for ((index, report) in foregroundReports.withIndex()) {
             val input = if (current) screen.knownInputs.foreground(report.appId)?.id else report.cachedInput
             if (input == null) {
@@ -605,12 +607,19 @@ class Deck(
                 action = rejected?.match(input, screen.profile.home, report.receivedAt) ?: continue
                 unresolved = -1
             }
-            if (input != action.home) action = action.copy(departed = true)
-            else if (action.departed) {
-                if (current) cancelReturn()
-                else if (activeCommand?.operation !is Operation.Return) dismissReturn()
-                return
+            if (input != action.home) {
+                action = action.copy(departed = true)
+                returned = false
+            } else if (action.departed) {
+                // Before OK, only the last known port matters. It cannot confirm a newer command.
+                returned = !report.beforeReturn || pending?.operation !is Operation.Return
+                if (!report.beforeReturn) break
             }
+        }
+        if (returned) {
+            if (current) cancelReturn()
+            else if (activeCommand?.operation !is Operation.Return) dismissReturn()
+            return
         }
         if (current) {
             if (action != null) rejectedSwitch = null
@@ -710,6 +719,11 @@ class Deck(
         val attempt = unexpired
         if (attempt?.restoring == true && !attempt.timedOut && screen.phase != Phase.OFFLINE) return
         val command = Pending(operation, replayUntil = nowMillis() + RECOVERY_WINDOW)
+        if (operation is Operation.Return && foregroundReports.isNotEmpty()) {
+            // Already processed reports predate this OK even when the clock reads the same millisecond.
+            foregroundReports.replaceAll { it.copy(beforeReturn = true) }
+            saveRecovery()
+        }
         if (screen.phase == Phase.READY) send(command)
         else {
             pending = command
