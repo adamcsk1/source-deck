@@ -73,7 +73,7 @@ data class DeckState(
     val away get() = (recovery as? Recovery.Return)?.away
     val wakeDialog get() = recovery is Recovery.Wake
     val hasDialog get() = recovery != null
-    val recoveryStored get() = !savingRecovery && profile.sameRecovery(stored)
+    val recoveryStored get() = stored.pairing != null && !savingRecovery && profile.sameRecovery(stored)
     val savedAddress get() = stored.address.ifEmpty { null }
     val canForget get() = !hasDialog && recoveryStored && address == savedAddress
     val home = profile.home?.takeIf { id -> inputs.any { it.id == id && it.hdmi } }

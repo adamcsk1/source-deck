@@ -1120,6 +1120,7 @@ class DeckTest {
         inject(registered, home, sources)
         assertTrue(firstLink.closed)
         assertEquals(Phase.STALE, original.state.value.phase)
+        assertFalse(original.state.value.recoveryStored)
         original.forget(address)
         original.turnScreenOff()
         original.select(game.id)
@@ -1129,6 +1130,7 @@ class DeckTest {
         original.load()
         runCurrent()
         assertEquals("10.0.0.8", original.state.value.address)
+        assertTrue(original.state.value.recoveryStored)
     }
 
     @Test fun concurrentEditCannotResurrectForgottenPairing() = runTest {
