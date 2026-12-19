@@ -132,6 +132,8 @@ class Deck(
     init {
         scope.launch {
             storage.watch {
+                // load() reads the latest revision under the writer lock before validating task recovery.
+                if (screen.phase == Phase.LOADING) return@watch
                 if (refreshCards()) return@watch
                 connection?.cancel()
                 clearPending()

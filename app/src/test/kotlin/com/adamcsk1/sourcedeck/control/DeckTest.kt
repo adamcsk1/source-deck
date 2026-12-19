@@ -596,6 +596,44 @@ class DeckTest {
         assertNull(recovery.value)
     }
 
+    @Test fun pendingCardCommitCannotEraseRecoveryDuringTaskLoad() = runTest {
+        ready()
+        val wake = Recovery.Wake(true)
+        val back = Recovery.Return(game.id, stick.id, departed = true)
+        val wakeTask = MutableStateFlow(SavedRecovery.capture(store.saved, wake))
+        val returnTask = MutableStateFlow(SavedRecovery.capture(store.saved, back))
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        deck.toggleDisconnected()
+        runCurrent()
+        start(wakeTask)
+        val waking = deck
+        start(returnTask)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(wake, waking.state.value.recovery)
+        assertEquals(back, state.recovery)
+        assertFalse(waking.state.value.profile.showDisconnected)
+        assertFalse(state.profile.showDisconnected)
+        assertEquals(wake, wakeTask.value?.restore(store.saved))
+        assertEquals(back, returnTask.value?.restore(store.saved))
+    }
+
+    @Test fun taskLoadValidatesReturnAgainstNewlyCommittedPort() = runTest {
+        ready()
+        val task = MutableStateFlow(SavedRecovery.capture(store.saved, Recovery.Return(game.id, stick.id)))
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        deck.chooseHome(game.id)
+        runCurrent()
+        start(task)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(game.id, state.profile.home)
+        assertFalse(state.hasDialog)
+        assertNull(task.value)
+    }
+
     @Test fun taskStateIsDiscardedForAnotherTvOrPort() = runTest {
         ready()
         deck.select(game.id)
