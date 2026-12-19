@@ -528,6 +528,90 @@ class DeckTest {
         assertNull(recovery.value)
     }
 
+    @Test fun departureAfterRejectionReinstatesOnlyTheRequestedReturn() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-1"))
+        advanceTimeBy(50)
+        inject(Reply.Foreground(av.appId))
+        assertFalse(state.hasDialog)
+        inject(away)
+        assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
+        deck.returnToFireTV()
+        assertEquals(listOf(game.id, stick.id), link.switches)
+        inject(home)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun cancelledExpiredOrSupersededRejectionNeverReopensReturn() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-1"))
+        deck.cancelReturn()
+        inject(away)
+        assertFalse(state.hasDialog)
+        inject(home)
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-2"))
+        advanceTimeBy(2_001)
+        inject(away)
+        assertFalse(state.hasDialog)
+        inject(home)
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-3"))
+        deck.turnScreenOff()
+        inject(away)
+        assertTrue(state.wakeDialog)
+    }
+
+    @Test fun delayedDisconnectReplaysOnlyExplicitReturnAfterAuthentication() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        deck.returnToFireTV()
+        advanceTimeBy(20_000)
+        assertEquals(Problem.TIMEOUT, state.problem)
+        link.close()
+        advanceTimeBy(1_001)
+        assertTrue(link.commands.isEmpty())
+        inject(registered)
+        assertEquals(listOf(stick.id), link.switches)
+        inject(Reply.Switched("switch-3"))
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun lateWakeSuccessClearsTimeoutUnlessAnotherOkSupersededIt() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        advanceTimeBy(8_001)
+        inject(Reply.ScreenChanged("screen-2"))
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        advanceTimeBy(8_001)
+        deck.turnScreenOn()
+        inject(Reply.ScreenChanged("screen-4"))
+        assertTrue(state.wakeDialog)
+        inject(Reply.ScreenChanged("screen-5"))
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun oldTimedOutWakeDoesNotReplayOnUnrelatedDisconnect() = runTest {
+        ready()
+        deck.turnScreenOff()
+        deck.turnScreenOn()
+        advanceTimeBy(60_000)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered)
+        assertEquals(2, link.commands.size)
+        assertTrue(state.wakeDialog)
+        deck.turnScreenOn()
+        assertTrue(link.commands.last().getString("uri").endsWith("turnOnScreen"))
+    }
+
     @Test fun refusedWakeEnqueueReplaysOnceAfterRegistration() = runTest {
         ready()
         deck.turnScreenOff()
