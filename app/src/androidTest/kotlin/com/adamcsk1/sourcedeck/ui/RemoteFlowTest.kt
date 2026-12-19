@@ -1,5 +1,6 @@
 package com.adamcsk1.sourcedeck.ui
 
+import android.os.SystemClock
 import android.view.KeyEvent.*
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,7 +79,9 @@ class RemoteFlowTest {
         ui.setContent {
             val scope = rememberCoroutineScope()
             val controller = remember {
-                Deck(scope, store) { _, pin, _ -> SimulatedTv(pin).also { tv = it } }.also { deck = it }
+                Deck(scope, store, SystemClock::elapsedRealtime) { _, pin, _ ->
+                    SimulatedTv(pin).also { tv = it }
+                }.also { deck = it }
             }
             MaterialTheme { SourceDeck(controller) }
         }

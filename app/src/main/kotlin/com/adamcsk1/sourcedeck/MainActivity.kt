@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -35,7 +36,7 @@ private fun Context.canReachTv() = Build.VERSION.SDK_INT < Build.VERSION_CODES.C
 
 class DeckModel(application: Application, state: SavedStateHandle) : AndroidViewModel(application) {
     private val recovery = state.getMutableStateFlow<SavedRecovery?>(RECOVERY, null)
-    val deck = Deck(viewModelScope, LocalProfile(application), recovery) { address, pin, key ->
+    val deck = Deck(viewModelScope, LocalProfile(application), SystemClock::elapsedRealtime, recovery) { address, pin, key ->
         if (!application.canReachTv()) throw IOException("Local network access is required")
         WebOsSocket(address, pin, key)
     }

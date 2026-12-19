@@ -64,7 +64,7 @@ class DeckTest {
     }
 
     private fun TestScope.start() {
-        deck = Deck(backgroundScope, store, recovery) { _, pin, key ->
+        deck = Deck(backgroundScope, store, testScheduler::currentTime, recovery) { _, pin, key ->
             Link(pin, key).apply {
                 if (pin == null) {
                     assertNull(key)
@@ -678,6 +678,44 @@ class DeckTest {
         assertEquals(listOf(game.id, stick.id), link.switches)
         inject(home)
         assertFalse(state.hasDialog)
+    }
+
+    @Test fun rejectedSwitchRecognizesDepartureAfterSameTvReconnectBeforeDiscovery() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(away)
+        assertFalse(state.hasDialog)
+        inject(registered, away)
+        assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+        advanceTimeBy(2_000)
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+        inject(Reply.Switched("switch-2"), sources)
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun reconnectCannotExtendRejectionWindowOrTransferItToAnotherTv() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, sources)
+        advanceTimeBy(999)
+        inject(away)
+        assertFalse(state.hasDialog)
+        inject(home)
+        deck.select(game.id)
+        inject(Reply.Rejected("switch-2"))
+        enroll("10.0.0.9")
+        inject(registered, home, sources, away)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
     }
 
     @Test fun cancelledExpiredOrSupersededRejectionNeverReopensReturn() = runTest {
@@ -1451,7 +1489,9 @@ class DeckTest {
     }
 
     @Test fun failedCertificateInitializationDoesNotRetryOrRegister() = runTest {
-        val controller = Deck(backgroundScope, store) { _, _, _ -> throw java.security.KeyStoreException() }
+        val controller = Deck(backgroundScope, store, testScheduler::currentTime) { _, _, _ ->
+            throw java.security.KeyStoreException()
+        }
         runCurrent()
         controller.connect(address)
         runCurrent()

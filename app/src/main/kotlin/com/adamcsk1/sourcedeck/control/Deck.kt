@@ -15,6 +15,7 @@ import javax.net.ssl.SSLPeerUnverifiedException
 
 private const val INPUT_TIMEOUT = 8_000L
 private const val COMMAND_TIMEOUT = 8_000L
+private const val REJECTION_WINDOW = 2_000L
 private const val MAX_RETRIES = 3
 private const val WAKE_FAILURE_LIMIT = 2
 
@@ -55,6 +56,8 @@ private data class Pending(
     val restoring get() = operation is Operation.Return || operation == Operation.ScreenOn
 }
 
+private data class RejectedSwitch(val action: Recovery.Return, val inputs: List<Input>, val expiresAt: Long)
+
 data class DeckState(
     val profile: Profile = Profile(),
     val phase: Phase = Phase.LOADING,
@@ -90,6 +93,7 @@ data class DeckState(
 class Deck(
     private val scope: CoroutineScope,
     store: ProfileStore,
+    private val nowMillis: () -> Long,
     private val savedRecovery: MutableStateFlow<SavedRecovery?> = MutableStateFlow(null),
     private val open: (address: String, pin: String?, key: String?) -> TvLink,
 ) {
@@ -116,13 +120,14 @@ class Deck(
     private var wakeFailures = 0
     private var nextRequest = 0L
     private var pending: Pending? = null
-    private var rejectedSwitch: Recovery.Return? = null
+    private var rejectedSwitch: RejectedSwitch? = null
+    private val recentSwitch get() = rejectedSwitch?.takeIf { nowMillis() < it.expiresAt }
     private var deadline: Job? = null
 
     init {
         scope.launch {
             storage.watch {
-                if (screen.hasDialog && !screen.savingRecovery) {
+                if ((screen.hasDialog || recentSwitch != null) && !screen.savingRecovery) {
                     val latest = storage.refreshCards(screen.profile)
                     if (latest != null) {
                         screen = screen.copy(profile = latest, stored = latest, storageFailure = null)
@@ -273,7 +278,6 @@ class Deck(
     private fun disconnect() {
         link = null
         deadline?.cancel()
-        rejectedSwitch = null
         // Only replay an explicit OK to restore, never a switch away or a screen-off request.
         pending = pending?.takeIf { it.restoring && it.retriesLeft > 0 }?.copy(request = null)
     }
@@ -308,7 +312,7 @@ class Deck(
         // The TV may already have revoked its old key. Only a new identity must wait for discovery.
         if (previous != null && candidate != previous) save(candidate)
         link = socket
-        val recovering = screen.hasDialog
+        val recovering = screen.hasDialog || recentSwitch != null
         if (recovering) {
             // A paired TV can restore the panel or the verified port without listing any inputs.
             if (screen.repairingWake) wakeFailures = 0
@@ -399,10 +403,14 @@ class Deck(
         foreground = appId
         val active = screen.inputs.foreground(appId)
         screen = screen.copy(active = active?.id)
-        rejectedSwitch?.takeIf { active?.id == it.away && it.home == screen.home }?.let {
-            clearPending()
-            screen = screen.copy(recovery = it.copy(departed = true), problem = null)
-            return
+        recentSwitch?.let { rejected ->
+            // A reauthenticated TV can announce departure before it returns the new port list.
+            val observed = if (screen.discovery == Discovery.CURRENT) active else rejected.inputs.foreground(appId)
+            if (observed?.id == rejected.action.away && rejected.action.home == screen.profile.home) {
+                clearPending()
+                screen = screen.copy(recovery = rejected.action.copy(departed = true), problem = null)
+                return
+            }
         }
         val recovery = screen.recovery as? Recovery.Return ?: return
         if (active == null) return
@@ -552,11 +560,7 @@ class Deck(
                 val action = screen.recovery as? Recovery.Return
                 if (sent && action != null && !action.departed) {
                     // webOS may announce the actual departure just after rejecting the switch.
-                    rejectedSwitch = action
-                    deadline = scope.launch {
-                        delay(2_000)
-                        rejectedSwitch = null
-                    }
+                    rejectedSwitch = RejectedSwitch(action, screen.inputs, nowMillis() + REJECTION_WINDOW)
                 }
                 screen.copy(recovery = action?.takeIf { it.departed }, problem = Problem.SWITCH)
             }
@@ -574,7 +578,7 @@ class Deck(
     }
 
     fun cancelReturn() {
-        if (screen.recovery !is Recovery.Return && rejectedSwitch == null) return
+        if (screen.recovery !is Recovery.Return && recentSwitch == null) return
         clearPending()
         screen = screen.copy(recovery = null, problem = screen.problem.takeUnless { it == Problem.SWITCH || it == Problem.TIMEOUT })
     }
