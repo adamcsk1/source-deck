@@ -45,7 +45,7 @@ private fun IOException.connectionProblem(): Problem {
 }
 
 private sealed interface Operation {
-    data class Switch(val target: String, val selectedAt: Long) : Operation
+    data class Switch(val target: String) : Operation
     data class Return(val home: String) : Operation
     data object ScreenOff : Operation
     data object ScreenOn : Operation
@@ -135,6 +135,7 @@ class Deck(
     private val saves = Channel<Profile>(Channel.CONFLATED)
     private var connection: Job? = null
     private var link: TvLink? = null
+    private var lastCardPress = 0L
     private var foreground: Reply.Foreground? = null
     private val foregroundReports = mutableListOf<ForegroundReport>()
     private var returnBeforeFallback: Recovery.Return? = null
@@ -517,6 +518,8 @@ class Deck(
 
     private fun acceptForeground(reply: Reply.Foreground) {
         val receivedAt = reply.receivedAt ?: nowMillis()
+        // A fresh Return can replace the pending switch before queued foreground reports arrive.
+        if (receivedAt < lastCardPress) return
         val appId = reply.appId
         foreground = reply
         val observed = screen.knownInputs.foreground(appId)?.id
@@ -667,8 +670,7 @@ class Deck(
     private fun confirmHomeCard() {
         val attempt = pending ?: return
         val selection = attempt.operation as? Operation.Switch ?: return
-        if (screen.hasDialog || screen.active != selection.target) return
-        if ((foreground?.receivedAt ?: nowMillis()) >= selection.selectedAt) attempt.request?.let(::complete)
+        if (!screen.hasDialog && screen.active == selection.target) attempt.request?.let(::complete)
     }
 
     fun select(id: String) {
@@ -680,7 +682,9 @@ class Deck(
             if (!screen.recoveryStored) return
             screen = screen.copy(recovery = Recovery.Return(id, home))
         }
-        send(Pending(Operation.Switch(id, nowMillis())))
+        lastCardPress = nowMillis()
+        foreground = null
+        send(Pending(Operation.Switch(id)))
     }
 
     fun returnToFireTV() {

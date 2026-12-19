@@ -1147,6 +1147,53 @@ class DeckTest {
         assertEquals(listOf(game.id), link.switches)
     }
 
+    @Test fun queuedDepartureBeforeCardPressCannotCloseBlindReturn() = runTest {
+        ready()
+        advanceTimeBy(100)
+        link.replies.trySend(away.copy(receivedAt = 99)).getOrThrow()
+        deck.select(game.id)
+        inject(home, Reply.Switched("switch-1"), away)
+        assertEquals(game.id, state.active)
+        assertEquals(game.id, state.away)
+        deck.returnToFireTV()
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
+    @Test fun releaseAndFreshOkDoNotMakePreSelectionDepartureValid() = runTest {
+        ready()
+        advanceTimeBy(100)
+        deck.select(game.id)
+        deck.returnToFireTV()
+        inject(away.copy(receivedAt = 99), home, away, Reply.Rejected("switch-2"))
+        assertEquals(game.id, state.away)
+        assertEquals(Problem.SWITCH, state.problem)
+        deck.returnToFireTV()
+        assertEquals(listOf(game.id, stick.id, stick.id), link.switches)
+    }
+
+    @Test fun lateListCannotReinterpretAppFromBeforeSelectionAsDeparture() = runTest {
+        ready()
+        inject(Reply.Foreground("old.console", receivedAt = 0))
+        advanceTimeBy(1)
+        deck.select(game.id)
+        inject(Reply.Sources(listOf(game.copy(appId = "old.console"), stick)), home)
+        assertEquals(Recovery.Return(game.id, stick.id), state.recovery)
+        inject(Reply.Foreground("old.console"), home)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun staleHomeReportDoesNotDisableFireTvCardAfterTimeout() = runTest {
+        ready()
+        inject(away)
+        advanceTimeBy(100)
+        deck.select(stick.id)
+        inject(home.copy(receivedAt = 99))
+        advanceTimeBy(8_001)
+        assertEquals(game.id, state.active)
+        deck.select(stick.id)
+        assertEquals(listOf(stick.id, stick.id), link.switches)
+    }
+
     @Test fun cancelNeverSendsAnotherSwitch() = runTest {
         ready()
         deck.select(game.id)
