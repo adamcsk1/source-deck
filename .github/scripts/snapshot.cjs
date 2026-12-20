@@ -6,6 +6,7 @@ const checksumName = `${apkName}.sha256`
 const releaseName = 'Development snapshot'
 const tag = 'snapshot'
 const ref = `tags/${tag}`
+const isSnapshot = release => release.prerelease === true && release.name === releaseName
 const sha256 = data => createHash('sha256').update(data).digest('hex')
 const checksumFile = digest => Buffer.from(`${digest}  ${apkName}\n`)
 
@@ -31,7 +32,7 @@ async function optional(request) {
 
 async function findRecovery(github, repo, currentTag) {
   const drafts = (await github.paginate(github.rest.repos.listReleases, { ...repo, per_page: 100 }))
-    .filter(r => r.draft && r.prerelease && r.name === releaseName && r.target_commitish)
+    .filter(r => r.draft && isSnapshot(r) && r.target_commitish)
   let match
   for (const backup of drafts) {
     const suffix = /^snapshot-old-(\d+-\d+)$/.exec(backup.tag_name)?.[1]
@@ -80,8 +81,11 @@ module.exports = async function publish({ github, context, core }, directory = '
       previous = await restore(backup.id, oldSha, staged)
     }
   }
-  if (Boolean(previous) !== Boolean(oldSha) || previous?.draft || previous?.prerelease === false) {
+  if (Boolean(previous) !== Boolean(oldSha) || previous?.draft) {
     throw new Error('Check the existing snapshot tag and release before replacing them.')
+  }
+  if (previous && !isSnapshot(previous)) {
+    throw new Error(`Refusing to replace the existing snapshot: expected a prerelease named "${releaseName}".`)
   }
   if (oldSha === sha && completeSnapshot(previous.assets)) return core.notice('This snapshot is already published.')
 

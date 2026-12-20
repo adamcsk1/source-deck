@@ -137,16 +137,32 @@ for (const [problem, damage] of [
 }
 
 test('a late run cannot overwrite a newer main or replace a stable release', async () => {
-  const { run, state, repos } = fixture()
+  const { run, state, releases } = fixture()
   state.main = 'newer'
   await run()
   state.main = 'new'
-  repos.getReleaseByTag = async () => ({ data: { id: 1, prerelease: false } })
+  releases.get(1).prerelease = false
   await assert.rejects(run, /existing snapshot/)
   assert.equal(state.draft, undefined)
   assert.equal(state.live, 1)
   assert.equal(state.tag, 'old')
 })
+
+for (const [commit, name] of [['old', 'Development snapshot (renamed)'], ['new', 'Manual preview']]) {
+  test(`publication leaves the prerelease "${name}" on the snapshot tag untouched`, async () => {
+    const { run, state, releases } = fixture(commit)
+    const original = releases.get(1)
+    original.name = name
+    if (commit === 'new') original.assets = [asset('manual.zip', 'unrelated build')]
+
+    await assert.rejects(run, /existing snapshot/)
+    assert.equal(state.draft, undefined)
+    assert.equal(state.tag, commit)
+    assert.equal(state.live, 1)
+    assert.equal(releases.get(1), original)
+    assert.deepEqual(state.deleted, [])
+  })
+}
 
 test('a newer main during upload discards the draft, not the last good APK', async () => {
   const { run, state, repos } = fixture()
