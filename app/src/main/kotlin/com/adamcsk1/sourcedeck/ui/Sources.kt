@@ -1,6 +1,5 @@
 package com.adamcsk1.sourcedeck.ui
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -32,20 +31,9 @@ private const val SCREEN_TILE = "action:screen-off"
 @Composable
 fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit, screenOff: () -> Unit) {
     var focusedId by remember { mutableStateOf<String?>(null) }
-    val device = state.inputs.find { it.id == focusedId }?.let(state::icon)
     val panelFocused = focusedId == SCREEN_TILE
-    val accent by animateColorAsState(if (panelFocused) Twilight else device?.accent ?: Mint, tween(360), label = "ambient color")
     val first = state.visible.firstOrNull { it.id != state.active } ?: state.visible.firstOrNull()
-    Column(
-        Modifier.fillMaxSize().drawBehind {
-            drawRect(
-                Brush.radialGradient(
-                    listOf(accent.copy(alpha = 0.2f), Color.Transparent),
-                    center = Offset(size.width * 0.24f, 0f), radius = size.width * 0.72f,
-                ),
-            )
-        }.padding(horizontal = 36.dp, vertical = 22.dp),
-    ) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 22.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -125,7 +113,7 @@ private fun KeyHint(button: String, label: String) {
     Text(
         button, modifier = Modifier.border(1.dp, Mist.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
             .padding(horizontal = 7.dp, vertical = 2.dp),
-        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+        color = Chalk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
     )
     Text(label, color = Mist, fontSize = 13.sp)
 }

@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -45,7 +44,7 @@ fun Settings(state: DeckState, deck: Deck, close: () -> Unit) {
             "Settings",
             if (state.storageFailure == StorageFailure.SAVE) "Changes could not be saved on this Fire TV."
             else "Your LG TV is connected. Changes are saved on this Fire TV.",
-            extra = { Caption("LG webOS  ·  ${state.profile.address}", Mint) },
+            extra = { Caption("LG webOS  ·  ${state.profile.address}", Chalk) },
         ) {
             val port = state.inputs.find { it.id == state.home }?.port
             if (state.storageFailure == StorageFailure.SAVE) Action("Retry save", wide, onClick = deck::retrySave)
@@ -97,7 +96,7 @@ fun ForgetConfirmation(state: DeckState, deck: Deck, failed: Boolean = false, ca
         "Forget this TV?",
         if (failed) "The saved profile could not be removed. Your pairing may still be on this Fire TV."
         else "This removes pairing, the return port and custom cards from this Fire TV.",
-        extra = { state.savedAddress?.let { Caption("Saved LG TV  ·  $it", Mint) } },
+        extra = { state.savedAddress?.let { Caption("Saved LG TV  ·  $it", Chalk) } },
     ) {
         Action("Cancel", Modifier.fillMaxWidth().initialFocus(), onClick = cancel)
         Action(if (failed) "Retry deletion" else "Forget TV", Modifier.fillMaxWidth()) { deck.forget(state.savedAddress) }
@@ -114,8 +113,8 @@ private fun EditSource(input: Input, state: DeckState, save: (Customization) -> 
     SplitScreen(
         input.port, "Enter a custom name or leave it blank to use the original. Press OK on Icon to cycle through designs.",
         extra = {
-            Image(painterResource(preview.art), null, Modifier.size(64.dp))
-            Caption(input.title(state.home, draft), Mint)
+            Image(painterResource(preview.art), null, Modifier.size(64.dp), colorFilter = IconTint)
+            Caption(input.title(state.home, draft), Chalk)
         },
     ) {
         val wide = Modifier.fillMaxWidth()
@@ -123,12 +122,12 @@ private fun EditSource(input: Input, state: DeckState, save: (Customization) -> 
         var editing by remember { mutableStateOf(false) }
         BasicTextField(
             value = name, onValueChange = { name = it.take(40) }, singleLine = true,
-            textStyle = TextStyle(color = Color.White, fontSize = 16.sp), cursorBrush = SolidColor(Mint),
+            textStyle = TextStyle(color = Chalk, fontSize = 16.sp), cursorBrush = SolidColor(Chalk),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focus.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) }),
             modifier = wide.onFocusChanged { editing = it.isFocused }
                 .semantics { contentDescription = "Custom name" }
-                .border(if (editing) 2.dp else 1.dp, if (editing) Mint else Mist, RoundedCornerShape(12.dp))
+                .border(if (editing) 2.dp else 1.dp, if (editing) Chalk else Mist, RoundedCornerShape(9.dp))
                 .padding(14.dp),
             decorationBox = { field ->
                 Box(contentAlignment = Alignment.CenterStart) {
