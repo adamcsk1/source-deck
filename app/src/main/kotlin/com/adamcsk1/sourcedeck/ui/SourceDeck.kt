@@ -4,13 +4,12 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalView
@@ -45,11 +44,7 @@ fun SourceDeck(deck: Deck) {
     val connecting = state.phase == Phase.CONNECTING || state.phase == Phase.PAIRING || state.phase == Phase.VERIFYING
     BackHandler(connecting && (!state.hasDialog || state.repairingWake)) { deck.editConnection() }
     BackHandler(state.phase == Phase.FORGETTING) {}
-    Box(
-        Modifier.fillMaxSize().freshSelect().background(
-            Brush.linearGradient(listOf(Color(0xFF11243B), Ink, Color(0xFF080C18))),
-        ),
-    ) {
+    Box(Modifier.fillMaxSize().freshSelect().background(Ink)) {
         if (state.repairingWake) {
             ConnectionScreen(state, deck)
             return@Box
@@ -91,22 +86,21 @@ private fun ReturnDialog(state: DeckState, onReturn: () -> Unit, cancel: () -> U
         onDismissRequest = cancel,
         properties = DialogProperties(dismissOnBackPress = !wake, dismissOnClickOutside = !wake),
     ) {
+        val shape = RoundedCornerShape(16.dp)
         Column(
-            Modifier.width(420.dp).freshSelect().background(
-                Brush.verticalGradient(listOf(lerp(Panel, accent, 0.85f), Panel, Ink)),
-                RoundedCornerShape(24.dp),
-            ).padding(28.dp),
+            Modifier.width(420.dp).freshSelect().background(lerp(Panel, accent, 0.14f), shape)
+                .border(1.dp, Chalk.copy(alpha = 0.16f), shape).padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Image(painterResource(if (wake) R.drawable.ic_screen_off else device.art), null, Modifier.size(60.dp))
+            Image(painterResource(if (wake) R.drawable.ic_screen_off else device.art), null, Modifier.size(60.dp), colorFilter = IconTint)
             Text(
                 if (wake) "Screen Off" else target?.let(state::title) ?: "External input", fontSize = 24.sp, maxLines = 2,
-                fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center,
+                fontWeight = FontWeight.Bold, color = Chalk, textAlign = TextAlign.Center,
             )
             Text(
                 state.problem?.message() ?: hint,
-                color = if (state.problem == null) Color.White else Warning,
+                color = if (state.problem == null) Mist else Warning,
                 textAlign = TextAlign.Center, fontSize = 15.sp, lineHeight = 21.sp,
             )
             Action(if (wake) "Screen On" else "Return to Fire TV", Modifier.fillMaxWidth().initialFocus(), primary = true, onClick = onReturn)

@@ -5,9 +5,15 @@ import android.view.KeyEvent.*
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.tv.material3.MaterialTheme
 import com.adamcsk1.sourcedeck.control.*
@@ -111,6 +117,53 @@ class RemoteFlowTest {
         ui.onNodeWithText("Allow access").assertIsFocused()
         press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
         assertTrue(settingsOpened)
+    }
+
+    @Test fun longPortsKeepTheirNumbersInCaptionsAndFallbackTitles() {
+        val named = Input("RECEIVER_COMPONENT_INPUT_1", "AV Receiver", "receiver1", false)
+        val unnamed = Input("RECEIVER_COMPONENT_INPUT_2", "", "receiver2", true)
+        inputs = ports + listOf(named, unnamed)
+        launch()
+        for (port in listOf(named.port, unnamed.port)) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(port, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(port, TextOverflow.MiddleEllipsis, layouts.single().layoutInput.overflow)
+        }
+    }
+
+    @Test fun scrollingFocusKeepsActiveAndDisconnectedLabelsOnTheirInputs() {
+        inputs = ports + (3..6).map { Input("HDMI_$it", "Player $it", "player$it", it != 4) }
+        launch()
+        press(KEYCODE_DPAD_RIGHT)
+        val active = ui.onNode(hasText("Fire TV") and hasText("Active"))
+        active.assertIsFocused()
+        ui.onNodeWithText("Current input").assertExists()
+        press(KEYCODE_DPAD_LEFT, KEYCODE_DPAD_DOWN)
+        ui.onNode(hasText("Player 4") and hasText("Disconnected")).assertIsFocused()
+        active.assertIsNotFocused()
+        press(KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Screen Off").assertIsFocused()
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_UP)
+        ui.onNodeWithText("Console").assertIsFocused()
+        active.assertIsNotFocused()
+        assertTrue(commands.isEmpty())
+    }
+
+    @Test fun okHintFollowsFocusBetweenScreenOffAndSettings() {
+        launch()
+        press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT)
+        ui.onNodeWithText("Screen Off").assertIsFocused()
+        val screenHint = ui.onNodeWithText("Turn off screen", substring = true)
+        screenHint.assertExists()
+        press(KEYCODE_DPAD_UP)
+        ui.onNodeWithText("Settings").assertIsFocused()
+        ui.onNodeWithText("Open settings").assertExists()
+        screenHint.assertDoesNotExist()
+        press(KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Screen Off").assertIsFocused()
+        screenHint.assertExists()
+        assertTrue(commands.isEmpty())
     }
 
     @Test fun failedWakeKeepsOnlyScreenOnFocusedEvenAfterBack() {

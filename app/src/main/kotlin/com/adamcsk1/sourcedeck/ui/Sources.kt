@@ -1,6 +1,5 @@
 package com.adamcsk1.sourcedeck.ui
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -12,12 +11,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,20 +32,9 @@ private const val SCREEN_TILE = "action:screen-off"
 @Composable
 fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit, screenOff: () -> Unit) {
     var focusedId by remember { mutableStateOf<String?>(null) }
-    val device = state.inputs.find { it.id == focusedId }?.let(state::icon)
-    val panelFocused = focusedId == SCREEN_TILE
-    val accent by animateColorAsState(if (panelFocused) Twilight else device?.accent ?: Mint, tween(360), label = "ambient color")
+    var settingsFocused by remember { mutableStateOf(false) }
     val first = state.visible.firstOrNull { it.id != state.active } ?: state.visible.firstOrNull()
-    Column(
-        Modifier.fillMaxSize().drawBehind {
-            drawRect(
-                Brush.radialGradient(
-                    listOf(accent.copy(alpha = 0.2f), Color.Transparent),
-                    center = Offset(size.width * 0.24f, 0f), radius = size.width * 0.72f,
-                ),
-            )
-        }.padding(horizontal = 36.dp, vertical = 22.dp),
-    ) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 22.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -56,10 +45,13 @@ fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit
             Spacer(Modifier.width(8.dp))
             Caption("LG webOS  ·  ${state.profile.address}")
             Spacer(Modifier.width(18.dp))
-            Action("Settings", Modifier.initialFocus(first == null), onClick = openSettings)
+            Action(
+                "Settings", Modifier.initialFocus(first == null).onFocusChanged { settingsFocused = it.isFocused },
+                onClick = openSettings,
+            )
         }
         Row(
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp),
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -73,10 +65,10 @@ fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 12.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 items(state.visible, key = { it.id }) { input ->
                     val icon = state.icon(input)
@@ -108,7 +100,8 @@ fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit
                 Caption("Changes not saved. Open Settings to retry.", Warning)
             } else {
                 val action = when {
-                    panelFocused -> "Turn off screen · Press OK again to wake"
+                    settingsFocused -> "Open settings"
+                    focusedId == SCREEN_TILE -> "Turn off screen · Press OK again to wake"
                     focusedId == state.active && state.active != null -> "Current input"
                     else -> "Switch input"
                 }
@@ -125,7 +118,7 @@ private fun KeyHint(button: String, label: String) {
     Text(
         button, modifier = Modifier.border(1.dp, Mist.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
             .padding(horizontal = 7.dp, vertical = 2.dp),
-        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+        color = Chalk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
     )
     Text(label, color = Mist, fontSize = 13.sp)
 }
@@ -144,50 +137,50 @@ private fun DeckCard(
 ) {
     var focused by remember { mutableStateOf(false) }
     val progress by animateFloatAsState(if (focused) 1f else 0f, tween(180), label = "source focus")
-    val shape = RoundedCornerShape(18.dp)
+    val radius = 12.dp
+    val shape = RoundedCornerShape(radius)
     Box(
-        Modifier.aspectRatio(1.95f).zIndex(progress).scale(1f + 0.07f * progress)
-            .shadow((18 * progress).dp, shape, ambientColor = accent, spotColor = accent)
-            .alpha(if (offline && !focused) 0.65f else 1f)
-            .clip(shape).drawBehind {
-                drawRect(
-                    Brush.linearGradient(
-                        listOf(lerp(Panel, accent, 0.22f), lerp(Panel, accent, 0.72f + 0.15f * progress)),
-                        start = Offset(0f, size.height), end = Offset(size.width, 0f),
-                    ),
-                )
-                val origin = Offset(size.width * 0.88f, size.height * 0.2f)
-                drawCircle(Color.White.copy(alpha = 0.04f), size.width * 0.41f, origin)
-                drawCircle(Color.White.copy(alpha = 0.07f), size.width * 0.49f, origin, style = Stroke(1.dp.toPx()))
+        Modifier.aspectRatio(1.95f).zIndex(progress).scale(1f + 0.035f * progress)
+            .alpha(if (offline && !focused) 0.8f else 1f)
+            .drawBehind {
+                if (progress == 0f) return@drawBehind
+                // Echo the two offset back cards in the SourceDeck mark.
+                val step = 4.dp.toPx() * progress
+                val offset = Offset(-step, -step)
+                val corner = CornerRadius(radius.toPx())
+                drawRoundRect(Color(0xFF575EB7), offset * 2f, size * 0.90f, corner)
+                drawRoundRect(Color(0xFF3389BB), offset, size * 0.95f, corner)
             }
-            .border((1 + 1.5f * progress).dp, Color.White.copy(alpha = 0.14f + 0.86f * progress), shape)
+            .clip(shape).background(lerp(Panel, accent, 0.24f + 0.16f * progress))
+            .border((1 + 1.5f * progress).dp, Chalk.copy(alpha = 0.12f + 0.88f * progress), shape)
             .initialFocus(autoFocus)
             .pressable({ focused = it; if (it) onFocus() }, onClick)
             .padding(horizontal = 17.dp, vertical = 13.dp),
     ) {
-        Text(
-            if (title.equals(caption, true)) "EXTERNAL" else caption,
-            color = Color.White.copy(alpha = 0.84f), fontSize = 12.sp, letterSpacing = 1.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        if (active || offline) {
-            Row(
-                Modifier.align(Alignment.TopEnd).background(Ink.copy(alpha = 0.55f), CircleShape)
-                    .padding(horizontal = 9.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Box(Modifier.size(6.dp).background(if (active) Mint else Mist, CircleShape))
-                Text(if (active) "Active" else "Disconnected", color = Color.White, fontSize = 11.sp)
+        val titleIsPort = title.equals(caption, ignoreCase = true)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val labelColor = Chalk.copy(alpha = 0.85f)
+            Text(
+                if (titleIsPort) "EXTERNAL" else caption, modifier = Modifier.weight(1f),
+                color = labelColor, fontSize = 13.sp, letterSpacing = 1.sp,
+                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+            )
+            if (active || offline) {
+                val statusColor = if (active) Mint else labelColor
+                Box(Modifier.size(6.dp).background(statusColor, CircleShape))
+                Text(if (active) "Active" else "Disconnected", color = statusColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
         val wide = art == R.drawable.ic_amazonfiretv || art == R.drawable.ic_appletv
         Image(
-            painterResource(art), contentDescription = null,
+            painterResource(art), contentDescription = null, colorFilter = IconTint,
             modifier = Modifier.align(Alignment.Center).offset(y = (-4).dp).size(if (wide) 80.dp else 51.dp),
         )
         Text(
-            title, modifier = Modifier.align(Alignment.BottomStart), color = Color.White,
-            fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            title, modifier = Modifier.align(Alignment.BottomStart), color = Chalk,
+            fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            overflow = if (titleIsPort) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
         )
     }
 }

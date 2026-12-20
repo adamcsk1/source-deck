@@ -1,6 +1,5 @@
 package com.adamcsk1.sourcedeck.ui
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -16,6 +15,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -27,12 +27,14 @@ import androidx.tv.material3.Text
 import com.adamcsk1.sourcedeck.R
 import com.adamcsk1.sourcedeck.control.Device
 
-val Ink = Color(0xFF080F1D)
-val Panel = Color(0xFF152338)
-val Mist = Color(0xFFB4C3D9)
-val Mint = Color(0xFF62EAD0)
+val Ink = Color(0xFF08090A)
+val Panel = Color(0xFF17191C)
+val Chalk = Color(0xFFE6E7E5)
+val Mist = Color(0xFFB0B5BB)
+val Mint = Color(0xFF72E0BE)
 val Warning = Color(0xFFFFB69B)
 val Twilight = Color(0xFF6950BD)
+val IconTint = ColorFilter.tint(Chalk)
 
 val Device.art get() = when (this) {
     Device.PLAYSTATION -> R.drawable.ic_playstation
@@ -73,13 +75,13 @@ val Device.accent get() = when (this) {
 fun Brand() {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Image(painterResource(R.drawable.source_mark), null, Modifier.size(32.dp))
-        Text(stringResource(R.string.app_name), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.app_name), color = Chalk, fontSize = 19.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
 fun Heading(text: String) {
-    Text(text, color = Color.White, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold)
+    Text(text, color = Chalk, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
@@ -115,24 +117,20 @@ fun Action(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) 1.035f else 1f, tween(140), label = "button focus")
-    val background by animateColorAsState(
-        when {
-            focused -> Color.White
-            primary -> Mint
-            else -> Color.White.copy(alpha = 0.09f)
-        },
-        tween(130), label = "button surface",
-    )
-    val ink = if (focused || primary) Ink else Color.White
-    val shape = RoundedCornerShape(13.dp)
+    val background = when {
+        focused -> Chalk
+        primary -> Color(0xFF3B424B)
+        else -> Chalk.copy(alpha = 0.07f)
+    }
+    val shape = RoundedCornerShape(9.dp)
     Row(
         modifier.scale(scale).heightIn(min = 45.dp).clip(shape).background(background)
-            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            .border(1.dp, Chalk.copy(alpha = 0.12f), shape)
             .pressable({ focused = it }, onClick).padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (value == null) Arrangement.Center else Arrangement.SpaceBetween,
     ) {
-        Text(text, color = ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text, color = if (focused) Ink else Chalk, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         if (value != null) {
             Spacer(Modifier.width(10.dp))
             Text(value, color = if (focused) Ink else Mist, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

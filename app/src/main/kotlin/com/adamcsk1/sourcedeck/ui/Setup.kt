@@ -10,7 +10,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -39,9 +38,10 @@ fun SplitScreen(
             Caption(description)
             extra()
         }
+        val shape = RoundedCornerShape(16.dp)
         Column(
-            Modifier.weight(1.05f).background(Color.White.copy(alpha = 0.045f), RoundedCornerShape(24.dp))
-                .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(24.dp))
+            Modifier.weight(1.05f).background(Panel, shape)
+                .border(1.dp, Chalk.copy(alpha = 0.1f), shape)
                 .verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp),
         ) { controls() }
@@ -90,12 +90,12 @@ fun AddressScreen(state: DeckState, connect: (String) -> Unit) {
         },
         extra = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("TV IP ADDRESS", fontSize = 12.sp, letterSpacing = 1.5.sp, color = Mint)
+                Text("TV IP ADDRESS", fontSize = 12.sp, letterSpacing = 1.5.sp, color = Mist)
                 Text(
-                    ip.ifEmpty { "192.168.1.20" }, color = if (ip.isEmpty()) Mist.copy(alpha = 0.55f) else Color.White,
+                    ip.ifEmpty { "192.168.1.20" }, color = if (ip.isEmpty()) Mist.copy(alpha = 0.7f) else Chalk,
                     fontSize = 29.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.sp,
                 )
-                Box(Modifier.fillMaxWidth().height(2.dp).background(Mint.copy(alpha = 0.65f)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Mist.copy(alpha = 0.5f)))
             }
             error?.let { Caption(it.message(), Warning) }
         },
@@ -171,7 +171,7 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
             if (replacing) "Replace saved TV?" else "Verify your TV",
             "Compare this SHA-256 fingerprint with the TV certificate from a trusted device. See the setup guide. Cancel if they differ.",
             extra = {
-                Caption("LG webOS  ·  ${state.address}", Mint)
+                Caption("LG webOS  ·  ${state.address}", Chalk)
                 Caption(pin.uppercase().chunked(8).joinToString(" "))
                 if (replacing) Caption("Pairing a different TV replaces your saved pairing and cards.", Warning)
             },
@@ -193,7 +193,7 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
             else -> state.problem?.message().orEmpty()
         },
         extra = {
-            Caption("LG webOS  ·  ${state.address}", Mint)
+            Caption("LG webOS  ·  ${state.address}", Chalk)
             if (state.repairingWake) Caption("Use the LG remote to wake the TV. After reconnecting, press OK on Screen On.")
         },
     ) {
