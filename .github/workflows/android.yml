@@ -20,6 +20,7 @@ jobs:
           - name: Android lint
             tasks: :app:lintDebug
           - name: Unit tests, coverage and APKs
+            apk: true
             tasks: :app:testDebugUnitTest :app:verifyUnitCoverage :app:assembleDebug :app:assembleRelease
           - name: Android TV controls and Keystore
             tv: true
@@ -35,9 +36,32 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
+      - name: Test the snapshot publisher
+        if: matrix.apk
+        run: node --test .github/scripts/snapshot.test.cjs
+
       - name: Run ${{ matrix.name }}
         if: ${{ !matrix.tv }}
         run: ./gradlew --no-daemon ${{ matrix.tasks }}
+
+      - name: Prepare the debug APK for publication
+        id: snapshot
+        if: matrix.apk && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          apk=app/build/outputs/apk/debug/source-deck-debug.apk
+          mkdir snapshot
+          cp "$apk" snapshot/
+          date -u -r "$apk" +%FT%TZ > snapshot/built-at.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.snapshot.outcome == 'success'
+        with:
+          name: snapshot
+          path: snapshot/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
 
       - name: Free disk space for the Android TV emulator
         if: matrix.tv && runner.environment == 'github-hosted'
@@ -59,3 +83,30 @@ jobs:
           profile: tv_1080p
           disk-size: 2G
           script: ./gradlew --no-daemon :app:connectedDebugAndroidTest
+
+  snapshot:
+    name: Publish development snapshot
+    needs: checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: source-deck-snapshot
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: snapshot
+          path: snapshot/
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const publish = require('./.github/scripts/snapshot.cjs')
+            await publish({ github, context, core })
