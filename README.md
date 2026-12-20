@@ -35,9 +35,42 @@ SourceDeck talks directly to the TV over your local network.
 
 One-press return depends on Fire OS keeping SourceDeck active and receiving button presses. Try it after a few minutes on another input. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. The return dialog closes when webOS reports the switch back.
 
+## Install on Fire TV
+
+[Download the debug APK](https://github.com/adamcsk1/source-deck/releases/download/snapshot/source-deck-debug.apk) or [build it locally](#build). The [development snapshot](https://github.com/adamcsk1/source-deck/releases/tag/snapshot) is replaced when the current `main` commit passes all checks after a push or merge. Sign in to GitHub with repository access to download it.
+
+Download the [SHA-256 checksum](https://github.com/adamcsk1/source-deck/releases/download/snapshot/source-deck-debug.apk.sha256) from the same snapshot. In PowerShell, compare `(Get-FileHash .\source-deck-debug.apk).Hash` with the hash in that file. On Linux, run `sha256sum -c source-deck-debug.apk.sha256` in the download folder.
+
+**Updating an existing installation?** Android requires a signature even for debug builds. GitHub runners use temporary debug keys, so a snapshot may not install over a local build or another snapshot. If you see `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, use a build signed with the original key to keep your data. **Uninstalling SourceDeck erases the TV pairing, return port and card customizations.**
+
+### Wireless installation with ADB
+
+1. Connect your computer and Fire TV to the same trusted network. Install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) and make sure `adb` is on your `PATH`.
+2. On Fire TV, open **Settings > My Fire TV > About > Network**. Note the **Fire TV** IP address, not the LG TV's. If **Developer Options** is hidden, go back to **About**, highlight the device name and press **OK** seven times.
+3. Under **My Fire TV > Developer Options**, turn on **ADB Debugging**. Open a terminal in the folder containing the APK. Replace `FIRE_TV_IP` in each command with the address you noted.
+
+   ```sh
+   adb connect FIRE_TV_IP:5555
+   ```
+
+4. Approve the prompt on Fire TV only for your computer. It may say **Allow USB debugging?** even over Wi-Fi. Check the connection:
+
+   ```sh
+   adb devices -l
+   ```
+
+5. Continue only if `FIRE_TV_IP:5555` shows `device` and the model matches your Fire TV. If it shows `unauthorized` or `offline`, check the prompt and reconnect before installing.
+
+   ```sh
+   adb -s FIRE_TV_IP:5555 install -r source-deck-debug.apk
+   adb disconnect FIRE_TV_IP:5555
+   ```
+
+6. Turn off **ADB Debugging** when finished. If the install reported `Success`, open SourceDeck from **Apps** or **Settings > Applications > Manage Installed Applications > SourceDeck > Launch application**.
+
 ## Setup
 
-1. [Build and install the APK](#build) on Fire TV. Open SourceDeck while the TV is showing the Fire TV input.
+1. Open SourceDeck while the TV is showing the Fire TV input.
 2. On Android 17 or later, select **Allow access** and grant **Nearby devices**. If you previously denied access, use **App settings**.
 3. Enter the private IPv4 address of the **LG TV** and select **Connect**.
 4. [Verify the TV certificate](#security) independently. Select **Fingerprint matches** only if every digit matches.
@@ -87,13 +120,7 @@ Use JDK 25 and the Android SDK with platform `android-37.0`. Set `JAVA_HOME` and
 .\gradlew.bat :app:assembleRelease
 ```
 
-On Linux or macOS, use `./gradlew`. To sideload the debug build, enable ADB debugging on Fire TV. Use `adb` from Android SDK Platform-Tools, replace `FIRE_TV_IP` with the address of the **Fire TV** and approve the connection on screen:
-
-```sh
-adb connect FIRE_TV_IP:5555
-adb -s FIRE_TV_IP:5555 install -r app/build/outputs/apk/debug/source-deck-debug.apk
-adb disconnect FIRE_TV_IP:5555
-```
+On Linux or macOS, use `./gradlew`. The debug APK is `app/build/outputs/apk/debug/source-deck-debug.apk`. Run the [wireless installation commands](#wireless-installation-with-adb) from that directory.
 
 GitHub Actions runs lint, JVM tests, both APK builds and Android TV instrumentation. JaCoCo requires at least **95% line coverage** across the controller, webOS protocol, WebSocket transport and profile encryption.
 
