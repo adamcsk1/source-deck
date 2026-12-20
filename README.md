@@ -2,10 +2,6 @@
 
 [![CI](https://github.com/adamcsk1/source-deck/actions/workflows/android.yml/badge.svg?branch=main)](https://github.com/adamcsk1/source-deck/actions/workflows/android.yml)
 
-<p align="center">
-  <img src="artwork/icon.png" width="64" alt="SourceDeck">
-</p>
-
 Use your **Fire TV remote** to switch an LG webOS TV to a console, Blu-ray player or other external input. Press **OK** again to return to Fire TV, even while the other input is on screen.
 
 SourceDeck talks directly to the TV over your local network.
@@ -144,6 +140,6 @@ SourceDeck encrypts the saved connection and cards with an Android Keystore key.
 
 ## Artwork
 
-The [Fire TV banner](artwork/fire-tv.png) is 1280 × 720, and the [square icon](artwork/icon.png) is 512 × 512. The APK includes density-specific launcher assets and an adaptive icon.
+The [Fire TV banner](artwork/fire-tv.png) is 1280 × 720. Fire TV can center a sideloaded app's icon on its own background instead of showing the banner. On TVs running Android 8.0 or later, SourceDeck supplies a transparent icon for that tile.
 
 The PlayStation, Nintendo Switch, Apple TV, Amazon Fire TV and Chromecast paths are from [Simple Icons 13.21.0](https://github.com/simple-icons/simple-icons/tree/13.21.0). The Xbox path is from [11.14.0](https://github.com/simple-icons/simple-icons/tree/11.14.0). Simple Icons distributes these paths under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The trademarks belong to their respective owners.

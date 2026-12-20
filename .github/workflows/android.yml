@@ -39,6 +39,12 @@ jobs:
         if: ${{ !matrix.tv }}
         run: ./gradlew --no-daemon ${{ matrix.tasks }}
 
+      - name: Free disk space for the Android TV emulator
+        if: matrix.tv && runner.environment == 'github-hosted'
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          df -h "$HOME"
+
       - name: Enable hardware acceleration for the runner
         if: matrix.tv
         run: sudo chown "$USER" /dev/kvm

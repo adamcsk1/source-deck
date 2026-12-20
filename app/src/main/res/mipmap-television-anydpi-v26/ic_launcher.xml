@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fire TV centers the sideloaded icon on its own tile. Use the mark without the adaptive background. -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/source_mark"
+    android:filter="true" />
