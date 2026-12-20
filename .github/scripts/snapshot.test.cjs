@@ -12,7 +12,17 @@ writeFileSync(join(directory, 'built-at.txt'), '2026-01-02T03:04:05Z\n')
 
 function fixture(previous = 'old') {
   const context = { repo: { owner: 'owner', repo: 'repo' }, sha: 'new', runId: 7, runAttempt: 1, serverUrl: 'https://github.com' }
-  const state = { main: 'new', tag: previous, live: previous && 1, uploads: {}, deleted: [] }
+  const releases = new Map()
+  if (previous) releases.set(1, {
+    id: 1, name: 'Development snapshot', tag_name: 'snapshot', target_commitish: previous, draft: false, prerelease: true,
+  })
+  let nextId = 2
+  const state = {
+    main: 'new', tag: previous, uploads: {}, deleted: [],
+    get live() {
+      return [...releases.values()].find(r => !r.draft && r.tag_name === 'snapshot')?.id ?? null
+    },
+  }
   const result = data => {
     if (!data) throw Object.assign(new Error('Not found'), { status: 404 })
     return { data }
@@ -28,31 +38,37 @@ function fixture(previous = 'old') {
     },
   }
   const repos = {
-    async getReleaseByTag() { return result(state.live && { id: state.live, prerelease: true }) },
-    async getRelease({ release_id }) { return result({ draft: state.live !== release_id }) },
+    async getReleaseByTag() { return result(releases.get(state.live)) },
+    async getRelease({ release_id }) { return result(releases.get(release_id)) },
+    async listReleases() { return result([...releases.values()]) },
     async createRelease(options) {
       state.draft = options
-      return result({ id: 2 })
+      const release = { ...options, id: nextId++ }
+      releases.set(release.id, release)
+      return result(release)
     },
     async uploadReleaseAsset({ name, data }) {
       assert.equal(state.live, previous && 1)
       state.uploads[name] = data.toString()
       return result({ size: data.length })
     },
-    async updateRelease({ release_id, tag_name, draft, target_commitish }) {
-      if (!draft) {
-        assert.equal(tag_name, 'snapshot')
-        state.tag ??= target_commitish
+    async updateRelease({ release_id, ...changes }) {
+      const release = { ...releases.get(release_id), ...changes }
+      if (!release.draft) {
+        assert.equal(release.tag_name, 'snapshot')
+        state.tag ??= release.target_commitish
       }
-      state.live = draft ? null : release_id
+      releases.set(release_id, release)
+      return result(release)
     },
     async deleteRelease({ release_id }) {
-      if (state.live === release_id) state.live = null
+      releases.delete(release_id)
       state.deleted.push(release_id)
     },
   }
-  const run = () => publish({ github: { rest: { git, repos } }, context, core: { notice() {} } }, directory)
-  return { run, state, repos }
+  const github = { rest: { git, repos }, paginate: async (method, options) => (await method(options)).data }
+  const run = () => publish({ github, context, core: { notice() {} } }, directory)
+  return { run, state, repos, git, context, releases }
 }
 
 test('first publication targets the tested commit and includes the APK and its checksum', async () => {
@@ -132,6 +148,83 @@ test('failed publication restores the previous tag and release', async () => {
   assert.equal(state.tag, 'old')
   assert.equal(state.live, 1)
   assert.deepEqual(state.deleted, [2])
+})
+
+test('denied tag writes still restore the previous release without a second write', async () => {
+  const { run, state, git } = fixture()
+  let writes = 0
+  git.updateRef = async () => { writes++; throw new Error('Tag write denied') }
+  await assert.rejects(run, /Tag write denied/)
+  assert.equal(state.live, 1)
+  assert.equal(state.tag, 'old')
+  assert.equal(writes, 1)
+  assert.deepEqual(state.deleted, [2])
+})
+
+for (const failure of ['release lookup', 'tag rollback']) {
+  test(`a later run recovers after a failed ${failure} during replacement`, async () => {
+    const { run, state, repos, git, context, releases } = fixture()
+    const update = repos.updateRelease
+    const lookup = repos.getRelease
+    const move = git.updateRef
+    repos.updateRelease = options => {
+      if (options.release_id === 2) throw new Error('Publish failed')
+      return update(options)
+    }
+    if (failure === 'release lookup') {
+      repos.getRelease = async () => { throw new Error(failure) }
+    } else {
+      git.updateRef = options => {
+        if (options.sha === 'old') throw new Error(failure)
+        return move(options)
+      }
+    }
+    await assert.rejects(run, new RegExp(failure))
+    assert.equal(state.live, null)
+    assert.equal(state.tag, 'new')
+    assert.equal(releases.get(1).draft, true)
+
+    repos.getRelease = lookup
+    repos.updateRelease = update
+    git.updateRef = move
+    context.runAttempt++
+    if (failure === 'tag rollback') context.sha = state.main = 'newer'
+    await run()
+    assert.equal(state.live, 3)
+    assert.equal(state.tag, state.main)
+    assert.deepEqual([...releases.keys()], [3])
+  })
+}
+
+test('a lone backup can restore only its original tag without moving it', async () => {
+  const { run, state, releases, git } = fixture()
+  Object.assign(releases.get(1), { tag_name: 'snapshot-old-6-2', draft: true })
+  state.tag = 'unrelated'
+  await assert.rejects(run, /existing snapshot/)
+  assert.equal(state.live, null)
+  assert.equal(state.tag, 'unrelated')
+
+  state.tag = 'old'
+  git.updateRef = async () => { throw new Error('Tag write denied') }
+  await assert.rejects(run, /Tag write denied/)
+  assert.equal(state.live, 1)
+  assert.equal(state.tag, 'old')
+})
+
+test('a tag with no unique matching backup is left alone', async () => {
+  const { run, state, releases } = fixture(null)
+  state.tag = 'unrelated'
+  await assert.rejects(run, /existing snapshot/)
+  for (const id of [1, 2]) {
+    releases.set(id, {
+      id, name: 'Development snapshot', draft: true, prerelease: true,
+      tag_name: `snapshot-old-${id}-1`, target_commitish: state.tag,
+    })
+  }
+  await assert.rejects(run, /existing snapshot/)
+  assert.equal(state.tag, 'unrelated')
+  assert.equal(state.live, null)
+  assert.equal(state.draft, undefined)
 })
 
 test('losing the publish response does not delete a live first snapshot', async () => {
