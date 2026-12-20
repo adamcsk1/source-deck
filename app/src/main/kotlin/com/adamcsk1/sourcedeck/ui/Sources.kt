@@ -152,13 +152,14 @@ private fun DeckCard(
             .pressable({ focused = it; if (it) onFocus() }, onClick)
             .padding(horizontal = 17.dp, vertical = 13.dp),
     ) {
+        val titleIsPort = title.equals(caption, ignoreCase = true)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val labelColor = Chalk.copy(alpha = 0.85f)
             Text(
-                if (title.equals(caption, true)) "EXTERNAL" else caption, modifier = Modifier.weight(1f),
+                if (titleIsPort) "EXTERNAL" else caption, modifier = Modifier.weight(1f),
                 color = labelColor, fontSize = 13.sp, letterSpacing = 1.sp,
                 fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
             )
             if (active || offline) {
                 val statusColor = if (active) Mint else labelColor
@@ -173,7 +174,8 @@ private fun DeckCard(
         )
         Text(
             title, modifier = Modifier.align(Alignment.BottomStart), color = Chalk,
-            fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            overflow = if (titleIsPort) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
         )
     }
 }
