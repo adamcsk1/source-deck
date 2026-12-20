@@ -2,10 +2,23 @@ const { createHash } = require('node:crypto')
 const { readFileSync } = require('node:fs')
 
 const apkName = 'source-deck-debug.apk'
+const checksumName = `${apkName}.sha256`
 const releaseName = 'Development snapshot'
 const tag = 'snapshot'
 const ref = `tags/${tag}`
 const sha256 = data => createHash('sha256').update(data).digest('hex')
+const checksumFile = digest => Buffer.from(`${digest}  ${apkName}\n`)
+
+function completeSnapshot(assets) {
+  const uploaded = name => assets?.find(a => a.name === name && a.state === 'uploaded' && a.size > 0)
+  const apk = uploaded(apkName)
+  const checksum = uploaded(checksumName)
+  // A rebuild can have a different signing key. Verify the published pair against itself.
+  const digest = apk?.digest?.match(/^sha256:([a-f0-9]{64})$/)?.[1]
+  if (!digest || !checksum) return false
+  const expected = checksumFile(digest)
+  return checksum.size === expected.length && checksum.digest === `sha256:${sha256(expected)}`
+}
 
 async function optional(request) {
   try {
@@ -70,12 +83,12 @@ module.exports = async function publish({ github, context, core }, directory = '
   if (Boolean(previous) !== Boolean(oldSha) || previous?.draft || previous?.prerelease === false) {
     throw new Error('Check the existing snapshot tag and release before replacing them.')
   }
-  if (oldSha === sha) return core.notice('This snapshot is already published.')
+  if (oldSha === sha && completeSnapshot(previous.assets)) return core.notice('This snapshot is already published.')
 
   const apk = readFileSync(`${directory}/${apkName}`)
   const builtAt = readFileSync(`${directory}/built-at.txt`, 'utf8').trim()
   if (!apk.length || !Number.isFinite(Date.parse(builtAt))) throw new Error('Invalid snapshot artifact')
-  const checksum = Buffer.from(`${sha256(apk)}  ${apkName}\n`)
+  const checksum = checksumFile(sha256(apk))
   const url = `${serverUrl}/${repo.owner}/${repo.repo}`
   const { data: staged } = await repos.createRelease({
     ...release, tag_name: `snapshot-next-${attempt}`, target_commitish: sha, draft: true,
@@ -86,13 +99,13 @@ module.exports = async function publish({ github, context, core }, directory = '
 
   let replacing = false
   try {
-    for (const [name, data] of [[apkName, apk], [`${apkName}.sha256`, checksum]]) {
-      const upload = await repos.uploadReleaseAsset({
+    for (const [name, data] of [[apkName, apk], [checksumName, checksum]]) {
+      const { data: uploaded } = await repos.uploadReleaseAsset({
         ...repo, release_id: staged.id, name, data,
         headers: { 'content-type': 'application/octet-stream', 'content-length': data.length },
       })
-      if (upload.data.size !== data.length) throw new Error(`Incomplete upload: ${name}`)
-      if (upload.data.digest && upload.data.digest !== `sha256:${sha256(data)}`) {
+      if (uploaded.state !== 'uploaded' || uploaded.size !== data.length) throw new Error(`Incomplete upload: ${name}`)
+      if (uploaded.digest && uploaded.digest !== `sha256:${sha256(data)}`) {
         throw new Error(`Unexpected upload digest: ${name}`)
       }
     }
@@ -107,7 +120,7 @@ module.exports = async function publish({ github, context, core }, directory = '
       await repos.updateRelease({
         ...release, release_id: previous.id, tag_name: `snapshot-old-${attempt}`, target_commitish: oldSha, draft: true,
       })
-      await git.updateRef({ ...repo, ref, sha, force: true })
+      if (oldSha !== sha) await git.updateRef({ ...repo, ref, sha, force: true })
     }
     await repos.updateRelease({
       ...release, release_id: staged.id, tag_name: tag, target_commitish: sha, draft: false,

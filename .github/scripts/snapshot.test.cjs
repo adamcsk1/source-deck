@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
 const { mkdtempSync, rmSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
@@ -10,11 +11,19 @@ after(() => rmSync(directory, { recursive: true }))
 writeFileSync(join(directory, 'source-deck-debug.apk'), 'abc')
 writeFileSync(join(directory, 'built-at.txt'), '2026-01-02T03:04:05Z\n')
 
+function asset(name, data) {
+  const digest = createHash('sha256').update(data).digest('hex')
+  return { name, state: 'uploaded', size: data.length, digest: `sha256:${digest}` }
+}
+
 function fixture(previous = 'old') {
   const context = { repo: { owner: 'owner', repo: 'repo' }, sha: 'new', runId: 7, runAttempt: 1, serverUrl: 'https://github.com' }
   const releases = new Map()
+  const apk = asset('source-deck-debug.apk', 'signed with a different debug key')
+  const checksum = asset(`${apk.name}.sha256`, `${apk.digest.split(':')[1]}  ${apk.name}\n`)
   if (previous) releases.set(1, {
     id: 1, name: 'Development snapshot', tag_name: 'snapshot', target_commitish: previous, draft: false, prerelease: true,
+    assets: [apk, checksum],
   })
   let nextId = 2
   const state = {
@@ -43,14 +52,16 @@ function fixture(previous = 'old') {
     async listReleases() { return result([...releases.values()]) },
     async createRelease(options) {
       state.draft = options
-      const release = { ...options, id: nextId++ }
+      const release = { ...options, id: nextId++, assets: [] }
       releases.set(release.id, release)
       return result(release)
     },
-    async uploadReleaseAsset({ name, data }) {
+    async uploadReleaseAsset({ release_id, name, data }) {
       assert.equal(state.live, previous && 1)
       state.uploads[name] = data.toString()
-      return result({ size: data.length })
+      const uploaded = asset(name, data)
+      releases.get(release_id).assets.push(uploaded)
+      return result(uploaded)
     },
     async updateRelease({ release_id, ...changes }) {
       const release = { ...releases.get(release_id), ...changes }
@@ -97,6 +108,34 @@ test('replacement removes only the old release; a rerun keeps the published APK'
   assert.deepEqual(state.deleted, [1])
 })
 
+test('a valid snapshot survives a rebuild signed with a different debug key', async () => {
+  const { run, state } = fixture('new')
+  await run()
+  assert.equal(state.live, 1)
+  assert.equal(state.draft, undefined)
+})
+
+for (const [problem, damage] of [
+  ['missing APK', assets => assets.shift()],
+  ['missing checksum', assets => assets.pop()],
+  ['empty APK', assets => { assets[0].size = 0 }],
+  ['missing APK digest', assets => { assets[0].digest = null }],
+  ['unfinished upload', assets => { assets[0].state = 'starter' }],
+  ['truncated checksum', assets => { assets[1].size-- }],
+  ['mismatched checksum', assets => { assets[1].digest = `sha256:${'0'.repeat(64)}` }],
+]) {
+  test(`same-commit retry repairs assets without rewriting the tag: ${problem}`, async () => {
+    const { run, state, releases, git } = fixture('new')
+    damage(releases.get(1).assets)
+    git.updateRef = async () => assert.fail('The tag already points to this commit')
+    await run()
+    assert.equal(state.live, 2)
+    assert.equal(state.tag, 'new')
+    assert.deepEqual(releases.get(2).assets.map(a => a.name), ['source-deck-debug.apk', 'source-deck-debug.apk.sha256'])
+    assert.deepEqual(state.deleted, [1])
+  })
+}
+
 test('a late run cannot overwrite a newer main or replace a stable release', async () => {
   const { run, state, repos } = fixture()
   state.main = 'newer'
@@ -121,16 +160,24 @@ test('a newer main during upload discards the draft, not the last good APK', asy
 
 test('incomplete uploads never move the tag', async () => {
   const { run, state, repos } = fixture()
-  repos.uploadReleaseAsset = async () => ({ data: { size: 0 } })
+  repos.uploadReleaseAsset = async () => ({ data: { state: 'uploaded', size: 0 } })
   await assert.rejects(run, /Incomplete upload/)
   assert.equal(state.tag, 'old')
   assert.equal(state.live, 1)
   assert.deepEqual(state.deleted, [2])
 })
 
+test('a same-size asset still uploading cannot replace the last good APK', async () => {
+  const { run, state, repos } = fixture()
+  repos.uploadReleaseAsset = async ({ data }) => ({ data: { state: 'starter', size: data.length } })
+  await assert.rejects(run, /Incomplete upload/)
+  assert.equal(state.live, 1)
+  assert.equal(state.tag, 'old')
+})
+
 test('a mismatched GitHub asset digest keeps the previous snapshot', async () => {
   const { run, state, repos } = fixture()
-  repos.uploadReleaseAsset = async ({ data }) => ({ data: { size: data.length, digest: 'sha256:wrong' } })
+  repos.uploadReleaseAsset = async ({ data }) => ({ data: { state: 'uploaded', size: data.length, digest: 'sha256:wrong' } })
   await assert.rejects(run, /digest/)
   assert.equal(state.tag, 'old')
   assert.equal(state.live, 1)
