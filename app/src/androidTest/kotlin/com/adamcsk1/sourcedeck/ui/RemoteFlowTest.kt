@@ -150,6 +150,22 @@ class RemoteFlowTest {
         assertTrue(commands.isEmpty())
     }
 
+    @Test fun okHintFollowsFocusBetweenScreenOffAndSettings() {
+        launch()
+        press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT)
+        ui.onNodeWithText("Screen Off").assertIsFocused()
+        val screenHint = ui.onNodeWithText("Turn off screen", substring = true)
+        screenHint.assertExists()
+        press(KEYCODE_DPAD_UP)
+        ui.onNodeWithText("Settings").assertIsFocused()
+        ui.onNodeWithText("Open settings").assertExists()
+        screenHint.assertDoesNotExist()
+        press(KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Screen Off").assertIsFocused()
+        screenHint.assertExists()
+        assertTrue(commands.isEmpty())
+    }
+
     @Test fun failedWakeKeepsOnlyScreenOnFocusedEvenAfterBack() {
         launch()
         press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT)

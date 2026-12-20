@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -31,7 +32,7 @@ private const val SCREEN_TILE = "action:screen-off"
 @Composable
 fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit, screenOff: () -> Unit) {
     var focusedId by remember { mutableStateOf<String?>(null) }
-    val panelFocused = focusedId == SCREEN_TILE
+    var settingsFocused by remember { mutableStateOf(false) }
     val first = state.visible.firstOrNull { it.id != state.active } ?: state.visible.firstOrNull()
     Column(Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 22.dp)) {
         Row(
@@ -44,7 +45,10 @@ fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit
             Spacer(Modifier.width(8.dp))
             Caption("LG webOS  ·  ${state.profile.address}")
             Spacer(Modifier.width(18.dp))
-            Action("Settings", Modifier.initialFocus(first == null), onClick = openSettings)
+            Action(
+                "Settings", Modifier.initialFocus(first == null).onFocusChanged { settingsFocused = it.isFocused },
+                onClick = openSettings,
+            )
         }
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 20.dp),
@@ -96,7 +100,8 @@ fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit
                 Caption("Changes not saved. Open Settings to retry.", Warning)
             } else {
                 val action = when {
-                    panelFocused -> "Turn off screen · Press OK again to wake"
+                    settingsFocused -> "Open settings"
+                    focusedId == SCREEN_TILE -> "Turn off screen · Press OK again to wake"
                     focusedId == state.active && state.active != null -> "Current input"
                     else -> "Switch input"
                 }
