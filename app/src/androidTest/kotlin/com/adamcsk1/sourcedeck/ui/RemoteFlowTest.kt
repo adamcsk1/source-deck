@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.platform.app.InstrumentationRegistry
@@ -111,6 +113,24 @@ class RemoteFlowTest {
         ui.onNodeWithText("Allow access").assertIsFocused()
         press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
         assertTrue(settingsOpened)
+    }
+
+    @Test fun scrollingFocusKeepsActiveAndDisconnectedLabelsOnTheirInputs() {
+        inputs = ports + (3..6).map { Input("HDMI_$it", "Player $it", "player$it", it != 4) }
+        launch()
+        press(KEYCODE_DPAD_RIGHT)
+        val active = ui.onNode(hasText("Fire TV") and hasText("Active"))
+        active.assertIsFocused()
+        ui.onNodeWithText("Current input").assertExists()
+        press(KEYCODE_DPAD_LEFT, KEYCODE_DPAD_DOWN)
+        ui.onNode(hasText("Player 4") and hasText("Disconnected")).assertIsFocused()
+        active.assertIsNotFocused()
+        press(KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("Screen Off").assertIsFocused()
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_UP)
+        ui.onNodeWithText("Console").assertIsFocused()
+        active.assertIsNotFocused()
+        assertTrue(commands.isEmpty())
     }
 
     @Test fun failedWakeKeepsOnlyScreenOnFocusedEvenAfterBack() {

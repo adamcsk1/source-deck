@@ -11,12 +11,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,7 +47,7 @@ fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit
             Action("Settings", Modifier.initialFocus(first == null), onClick = openSettings)
         }
         Row(
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp),
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -61,10 +61,10 @@ fun Sources(state: DeckState, openSettings: () -> Unit, select: (String) -> Unit
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 12.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 items(state.visible, key = { it.id }) { input ->
                     val icon = state.icon(input)
@@ -132,49 +132,47 @@ private fun DeckCard(
 ) {
     var focused by remember { mutableStateOf(false) }
     val progress by animateFloatAsState(if (focused) 1f else 0f, tween(180), label = "source focus")
-    val shape = RoundedCornerShape(18.dp)
+    val radius = 12.dp
+    val shape = RoundedCornerShape(radius)
     Box(
-        Modifier.aspectRatio(1.95f).zIndex(progress).scale(1f + 0.07f * progress)
-            .shadow((18 * progress).dp, shape, ambientColor = accent, spotColor = accent)
-            .alpha(if (offline && !focused) 0.65f else 1f)
-            .clip(shape).drawBehind {
-                drawRect(
-                    Brush.linearGradient(
-                        listOf(lerp(Panel, accent, 0.22f), lerp(Panel, accent, 0.72f + 0.15f * progress)),
-                        start = Offset(0f, size.height), end = Offset(size.width, 0f),
-                    ),
-                )
-                val origin = Offset(size.width * 0.88f, size.height * 0.2f)
-                drawCircle(Color.White.copy(alpha = 0.04f), size.width * 0.41f, origin)
-                drawCircle(Color.White.copy(alpha = 0.07f), size.width * 0.49f, origin, style = Stroke(1.dp.toPx()))
+        Modifier.aspectRatio(1.95f).zIndex(progress).scale(1f + 0.035f * progress)
+            .alpha(if (offline && !focused) 0.8f else 1f)
+            .drawBehind {
+                if (progress == 0f) return@drawBehind
+                // Echo the two offset back cards in the SourceDeck mark.
+                val step = 4.dp.toPx() * progress
+                val offset = Offset(-step, -step)
+                val corner = CornerRadius(radius.toPx())
+                drawRoundRect(Color(0xFF575EB7), offset * 2f, size * 0.90f, corner)
+                drawRoundRect(Color(0xFF3389BB), offset, size * 0.95f, corner)
             }
-            .border((1 + 1.5f * progress).dp, Color.White.copy(alpha = 0.14f + 0.86f * progress), shape)
+            .clip(shape).background(lerp(Panel, accent, 0.24f + 0.16f * progress))
+            .border((1 + 1.5f * progress).dp, Chalk.copy(alpha = 0.12f + 0.88f * progress), shape)
             .initialFocus(autoFocus)
             .pressable({ focused = it; if (it) onFocus() }, onClick)
             .padding(horizontal = 17.dp, vertical = 13.dp),
     ) {
-        Text(
-            if (title.equals(caption, true)) "EXTERNAL" else caption,
-            color = Color.White.copy(alpha = 0.84f), fontSize = 12.sp, letterSpacing = 1.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        if (active || offline) {
-            Row(
-                Modifier.align(Alignment.TopEnd).background(Ink.copy(alpha = 0.55f), CircleShape)
-                    .padding(horizontal = 9.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Box(Modifier.size(6.dp).background(if (active) Mint else Mist, CircleShape))
-                Text(if (active) "Active" else "Disconnected", color = Color.White, fontSize = 11.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val labelColor = Chalk.copy(alpha = 0.85f)
+            Text(
+                if (title.equals(caption, true)) "EXTERNAL" else caption, modifier = Modifier.weight(1f),
+                color = labelColor, fontSize = 13.sp, letterSpacing = 1.sp,
+                fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (active || offline) {
+                val statusColor = if (active) Mint else labelColor
+                Box(Modifier.size(6.dp).background(statusColor, CircleShape))
+                Text(if (active) "Active" else "Disconnected", color = statusColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
         val wide = art == R.drawable.ic_amazonfiretv || art == R.drawable.ic_appletv
         Image(
-            painterResource(art), contentDescription = null,
+            painterResource(art), contentDescription = null, colorFilter = IconTint,
             modifier = Modifier.align(Alignment.Center).offset(y = (-4).dp).size(if (wide) 80.dp else 51.dp),
         )
         Text(
-            title, modifier = Modifier.align(Alignment.BottomStart), color = Color.White,
+            title, modifier = Modifier.align(Alignment.BottomStart), color = Chalk,
             fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
