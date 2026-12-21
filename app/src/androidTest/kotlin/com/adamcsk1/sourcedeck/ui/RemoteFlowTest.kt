@@ -52,7 +52,7 @@ class RemoteFlowTest {
         }
     }
 
-    private inner class SimulatedTv(pin: String?) : TvLink {
+    private inner class SimulatedTv(val pin: String?, val key: String?) : TvLink {
         override val replies = Channel<Reply>(Channel.UNLIMITED)
         init {
             replies.trySend(when {
@@ -89,8 +89,8 @@ class RemoteFlowTest {
         ui.setContent {
             val scope = rememberCoroutineScope()
             val controller = remember {
-                Deck(scope, store, SystemClock::elapsedRealtime) { _, pin, _ ->
-                    SimulatedTv(pin).also { tv = it }
+                Deck(scope, store, SystemClock::elapsedRealtime) { _, pin, key ->
+                    SimulatedTv(pin, key).also { tv = it }
                 }.also { deck = it }
             }
             MaterialTheme { SourceDeck(controller) }
@@ -222,15 +222,32 @@ class RemoteFlowTest {
         assertEquals(listOf("turnOffScreen", "turnOnScreen"), commands)
     }
 
-    @Test fun deniedSwitchPointsToPairAgainAndLeavesSettingsReachable() {
+    @Test fun deniedSwitchAllowsPinnedPairAgainWithoutReplayingSwitch() {
         denySwitch = true
         launch()
         press(KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Return to Fire TV").assertDoesNotExist()
-        ui.onNodeWithText("Pair again", substring = true).assertExists()
+        ui.onNodeWithText("Pair again", substring = true).assertIsDisplayed()
         press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
-        ui.onNodeWithText("Pair again").assertExists()
+        ui.onNodeWithText("Fire TV input").assertIsFocused()
+        repeat(5) { press(KEYCODE_DPAD_DOWN) }
+        ui.onNodeWithText("Pair again").assertIsFocused()
+        ui.runOnIdle { prompt = true }
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Approve on your TV").assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals("fixture", tv.pin)
+            assertNull(tv.key)
+            denySwitch = false
+            tv.replies.trySend(Reply.Registered("renewed")).getOrThrow()
+        }
+        ui.onNodeWithText("Console").assertIsFocused()
+        assertEquals("fixture", store.saved.pairing?.fingerprint)
+        assertEquals("renewed", store.saved.pairing?.key)
         assertEquals(listOf("HDMI_1"), commands)
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Return to Fire TV").assertIsFocused()
+        assertEquals(listOf("HDMI_1", "HDMI_1"), commands)
     }
 
     @Test fun deniedReturnShowsPairingAdviceOnceAfterManualReturn() {
@@ -302,7 +319,7 @@ class RemoteFlowTest {
         try {
             val other = ui.runOnIdle {
                 inputs = ports
-                Deck(scope, store, SystemClock::elapsedRealtime) { _, pin, _ -> SimulatedTv(pin) }
+                Deck(scope, store, SystemClock::elapsedRealtime) { _, pin, key -> SimulatedTv(pin, key) }
             }
             ui.runOnIdle { other.turnScreenOff() }
             ui.onNodeWithText("Wake the TV first").assertExists()
