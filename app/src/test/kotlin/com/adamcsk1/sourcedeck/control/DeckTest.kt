@@ -1529,6 +1529,78 @@ class DeckTest {
         assertEquals(listOf(game.id, stick.id), link.switches)
     }
 
+    @Test fun returnDenialSurvivesReconnectAndRefreshUntilSettingsOpen() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        deck.returnToFireTV()
+        inject(deniedSwitch("switch-2"))
+        link.close()
+        runCurrent()
+        assertEquals(Problem.UNREACHABLE, state.problem)
+        advanceTimeBy(1_001)
+        inject(registered, away, sources, home)
+        assertFalse(state.hasDialog)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        deck.connect(address)
+        runCurrent()
+        inject(registered, home, sources)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        deck.dismissSwitchPermissionNotice()
+        assertNull(state.problem)
+        assertEquals(listOf(game.id, stick.id), links.flatMap { it.switches })
+    }
+
+    @Test fun repeatedProvisionalDepartureCannotEraseNewerReturnDenial() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        deck.returnToFireTV()
+        inject(deniedSwitch("switch-2"), away)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        inject(sources, home)
+        assertFalse(state.hasDialog)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun renewedPairingRetiresPermissionNoticeWithoutRetryingReturn() = runTest {
+        returnDuringDiscovery()
+        inject(deniedSwitch("switch-2"), Reply.Rejected(WebOs.INPUTS), home)
+        assertFalse(state.hasDialog)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        deck.connect(address, pairAgain = true)
+        runCurrent()
+        assertEquals("pin", link.pin)
+        assertNull(link.key)
+        inject(Reply.Prompt, Reply.Registered("renewed"), home, sources)
+        assertNull(state.problem)
+        assertEquals("renewed", store.saved.pairing?.key)
+        assertEquals(listOf(game.id, stick.id), links.flatMap { it.switches })
+    }
+
+    @Test fun deniedReturnCannotMaskCertificateChangeOrFollowReplacementTv() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        deck.returnToFireTV()
+        inject(deniedSwitch("switch-2"))
+        link.replies.close(SSLHandshakeException("changed"))
+        runCurrent()
+        deck.cancelReturn()
+        assertEquals(Problem.CERTIFICATE, state.problem)
+        peerFingerprint = "replacement"
+        deck.reviewCertificate()
+        runCurrent()
+        assertEquals(Phase.VERIFYING, state.phase)
+        deck.trustCertificate(peerFingerprint)
+        runCurrent()
+        assertNull(link.key)
+        inject(Reply.Registered("new"), home, sources)
+        assertEquals(Phase.READY, state.phase)
+        assertNull(state.problem)
+        assertTrue(link.switches.isEmpty())
+    }
+
     @Test fun successfulRetryClearsReturnPermissionDenial() = runTest {
         ready()
         deck.select(game.id)
