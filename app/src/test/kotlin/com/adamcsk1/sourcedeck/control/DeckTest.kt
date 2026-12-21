@@ -1482,6 +1482,32 @@ class DeckTest {
         assertEquals(listOf(game.id, game.id, stick.id, stick.id), link.switches)
     }
 
+    @Test fun switchPermissionDenialPreservesReturnIfTheTvStillChangesInputs() = runTest {
+        fun denied(id: String) = checkNotNull(WebOs.parse(
+            """{"type":"error","id":"$id","error":"401 insufficient permissions","payload":{}}""",
+            testScheduler.currentTime,
+        ))
+
+        ready()
+        deck.select(game.id)
+        inject(denied("switch-1"))
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertFalse(state.hasDialog)
+        assertEquals(stick.id, state.active)
+
+        inject(away)
+        assertEquals(game.id, state.away)
+        assertNull(state.problem)
+        deck.returnToFireTV()
+        inject(denied("switch-2"))
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertEquals(game.id, state.away)
+        inject(home)
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
     @Test fun lateSwitchRejectionCannotUndoObservedDeparture() = runTest {
         ready()
         deck.select(game.id)

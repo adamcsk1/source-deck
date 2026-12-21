@@ -29,7 +29,7 @@ enum class StorageFailure { LOAD, SAVE, DELETE }
 enum class Discovery { LOADING, CURRENT, FAILED }
 
 enum class Problem {
-    ADDRESS, UNREACHABLE, CERTIFICATE, PAIRING, PROTOCOL, INPUTS, SWITCH, SWITCH_TIMEOUT, TIMEOUT,
+    ADDRESS, UNREACHABLE, CERTIFICATE, PAIRING, PROTOCOL, INPUTS, SWITCH, SWITCH_PERMISSION, SWITCH_TIMEOUT, TIMEOUT,
     SCREEN_OFF, SCREEN_ON, SCREEN_TIMEOUT
 }
 
@@ -832,6 +832,7 @@ class Deck(
         }
         if (needsWakeRepair(attempt)) return Problem.SCREEN_ON
         if (attempt.operation is Operation.Return) clearCommand() else clearPending()
+        val switchProblem = if (reply.switchPermissionDenied) Problem.SWITCH_PERMISSION else Problem.SWITCH
         screen = when (attempt.operation) {
             is Operation.Switch -> {
                 val action = screen.recovery as? Recovery.Return
@@ -839,9 +840,9 @@ class Deck(
                     // webOS may announce the actual departure just after rejecting the switch.
                     rejectedSwitch = RejectedSwitch(action, (reply.receivedAt ?: nowMillis()) + REJECTION_WINDOW)
                 }
-                screen.copy(recovery = action?.takeIf { it.departed }, problem = Problem.SWITCH)
+                screen.copy(recovery = action?.takeIf { it.departed }, problem = switchProblem)
             }
-            is Operation.Return -> screen.copy(problem = Problem.SWITCH)
+            is Operation.Return -> screen.copy(problem = switchProblem)
             Operation.ScreenOff -> screen.copy(recovery = null, problem = Problem.SCREEN_OFF)
             Operation.ScreenOn -> screen.copy(problem = Problem.SCREEN_ON)
         }
@@ -879,7 +880,10 @@ class Deck(
     }
 
     private fun dismissReturn() {
-        screen = screen.copy(recovery = null, problem = screen.problem.takeUnless { it == Problem.SWITCH || it == Problem.TIMEOUT })
+        val problem = screen.problem.takeUnless {
+            it == Problem.SWITCH || it == Problem.SWITCH_PERMISSION || it == Problem.TIMEOUT
+        }
+        screen = screen.copy(recovery = null, problem = problem)
     }
 
     fun editConnection() {

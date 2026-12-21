@@ -36,6 +36,7 @@ class RemoteFlowTest {
     private val commands = mutableListOf<String>()
     private lateinit var deck: Deck
     private lateinit var tv: SimulatedTv
+    private var denySwitch = false
     private var rejectWake = false
     private var prompt = false
     private var rejectDiscovery = false
@@ -69,7 +70,7 @@ class RemoteFlowTest {
                 "getExternalInputList" -> if (rejectDiscovery) Reply.Rejected(id) else Reply.Sources(inputs)
                 "switchInput" -> {
                     commands.add(packet.getJSONObject("payload").getString("inputId"))
-                    Reply.Switched(id)
+                    if (denySwitch) Reply.Rejected(id, switchPermissionDenied = true) else Reply.Switched(id)
                 }
                 "turnOffScreen", "turnOnScreen" -> {
                     commands.add(method)
@@ -218,6 +219,17 @@ class RemoteFlowTest {
         assertEquals(listOf("turnOffScreen"), commands)
         press(KEYCODE_DPAD_CENTER)
         assertEquals(listOf("turnOffScreen", "turnOnScreen"), commands)
+    }
+
+    @Test fun deniedSwitchPointsToPairAgainAndLeavesSettingsReachable() {
+        denySwitch = true
+        launch()
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Return to Fire TV").assertDoesNotExist()
+        ui.onNodeWithText("Pair again", substring = true).assertExists()
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Pair again").assertExists()
+        assertEquals(listOf("HDMI_1"), commands)
     }
 
     @Test fun freshOkReturnsAndBackDismissesWithoutAnExtraSwitch() {

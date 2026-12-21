@@ -15,7 +15,12 @@ sealed interface Reply {
     data class Foreground(val appId: String?, val receivedAt: Long? = null) : Reply
     data class Switched(val request: String) : Reply
     data class ScreenChanged(val request: String) : Reply
-    data class Rejected(val request: String, val missingService: Boolean = false, val receivedAt: Long? = null) : Reply
+    data class Rejected(
+        val request: String,
+        val missingService: Boolean = false,
+        val receivedAt: Long? = null,
+        val switchPermissionDenied: Boolean = false,
+    ) : Reply
 }
 
 object WebOs {
@@ -100,7 +105,11 @@ object WebOs {
         }
         val result = payload?.opt("returnValue")
         if (type == "error" || result == false) {
-            return Reply.Rejected(id, missingService = message.optString("error").startsWith("404 "), receivedAt = receivedAt)
+            val error = message.optString("error")
+            return Reply.Rejected(
+                id, missingService = error.startsWith("404 "), receivedAt = receivedAt,
+                switchPermissionDenied = id.startsWith("switch-") && error.startsWith("401 "),
+            )
         }
         if (payload == null) return null
         if (payload.has("returnValue") && result !is Boolean) {
