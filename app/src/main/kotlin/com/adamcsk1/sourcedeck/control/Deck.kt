@@ -60,7 +60,7 @@ private data class Pending(
     val timedOut: Boolean = false,
     val retriesLeft: Int = MAX_RETRIES,
     val afterHome: InputAfterHome = InputAfterHome.NONE,
-    val successOnly: Boolean = false,
+    val lateReplyOnly: Boolean = false,
 ) {
     val restoring get() = replayUntil != null
 }
@@ -154,8 +154,8 @@ class Deck(
     private var wakeFailures = 0
     private var nextRequest = 0L
     private var pending: Pending? = null
-    // Late success can still confirm the last request, but cannot authorize another send.
-    private val activeCommand get() = pending?.takeUnless { it.successOnly }
+    // A late reply can confirm the result or explain a denial, never authorize another send.
+    private val activeCommand get() = pending?.takeUnless { it.lateReplyOnly }
     private val unexpired get() = activeCommand?.takeIf { it.replayUntil == null || nowMillis() < it.replayUntil }
     private var rejectedSwitch: RejectedSwitch? = null
     private val cardDeadline get() = rejectedSwitch?.expiresAt ?: (screen.denial as? SwitchDenial.Card)?.confirmBefore
@@ -666,7 +666,7 @@ class Deck(
             }
             if (incomplete) retainReportsFrom(unresolved, beforeUnresolved) else clearReports()
             if (action == null) {
-                if (pending?.operation is Operation.Return) clearCommand(keepSuccess = incomplete)
+                if (pending?.operation is Operation.Return) clearCommand(keepReply = incomplete)
                 if (screen.recovery is Recovery.Return) dismissReturn()
                 return
             }
@@ -810,7 +810,7 @@ class Deck(
             }
             // Selecting the Fire TV card has no Return dialog and must not block another card.
             if (operation is Operation.Switch && !screen.hasDialog) {
-                pending = attempt.copy(successOnly = true)
+                pending = attempt.copy(lateReplyOnly = true)
                 screen = screen.copy(issue = Problem.SWITCH_TIMEOUT)
                 return@launch
             }
@@ -846,11 +846,12 @@ class Deck(
     }
 
     private fun reject(reply: Reply.Rejected, sent: Boolean = true): Problem? {
-        if (pending?.successOnly == true && pending?.request == reply.request) {
+        val attempt = pending?.takeIf { it.request == reply.request } ?: return null
+        if (attempt.lateReplyOnly && !reply.switchPermissionDenied) {
             clearCommand()
             return null
         }
-        val attempt = unexpired?.takeIf { it.request == reply.request } ?: return null
+        if (!attempt.lateReplyOnly && unexpired == null) return null
         if (screen.wakeDialog && reply.missingService && !legacyPanel && (attempt.restoring || canTurnScreenOff())) {
             legacyPanel = true
             screen = screen.copy(recovery = Recovery.Wake(true))
@@ -888,9 +889,9 @@ class Deck(
         return null
     }
 
-    private fun clearCommand(keepSuccess: Boolean = false) {
+    private fun clearCommand(keepReply: Boolean = false) {
         ackTimeout?.cancel()
-        pending = if (keepSuccess) pending?.copy(successOnly = true) else null
+        pending = if (keepReply) pending?.copy(lateReplyOnly = true) else null
     }
 
     private fun clearPending() {

@@ -2045,6 +2045,38 @@ class DeckTest {
         assertEquals(listOf(stick.id, stick.id), link.switches)
     }
 
+    @Test fun emptyListCannotHideAPermissionReplyToAnExplicitReturn() = runTest {
+        reconnectAfterRejection()
+        inject(away)
+        deck.returnToFireTV()
+        inject(Reply.Sources(emptyList()), deniedSwitch("switch-1"))
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        inject(deniedSwitch("switch-2"), Reply.Switched("switch-2"))
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertFalse(state.hasDialog)
+        inject(sources, home)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertFalse(state.hasDialog)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun latePermissionReplyExplainsHomeCardTimeoutUntilAnotherCommand() = runTest {
+        ready()
+        inject(away)
+        deck.select(stick.id)
+        advanceTimeBy(8_001)
+        assertEquals(Problem.SWITCH_TIMEOUT, state.problem)
+        inject(deniedSwitch("switch-1"))
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertFalse(state.hasDialog)
+        deck.select(av.id)
+        inject(deniedSwitch("switch-1"))
+        assertEquals(av.id, state.away)
+        assertNull(state.problem)
+        assertEquals(listOf(stick.id, av.id), link.switches)
+    }
+
     @Test fun hiddenReturnCannotReplayOrConsumeFreshOkAfterReconnect() = runTest {
         reconnectAfterRejection()
         inject(away)
