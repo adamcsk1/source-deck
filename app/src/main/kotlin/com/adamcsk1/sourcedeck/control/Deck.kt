@@ -71,7 +71,7 @@ private data class RejectedSwitch(val action: Recovery.Return, val expiresAt: Lo
 }
 
 sealed interface SwitchDenial {
-    data class Card(val target: String) : SwitchDenial
+    data class Card(val target: String, val confirmBefore: Long) : SwitchDenial
     data object Return : SwitchDenial
 }
 
@@ -533,7 +533,7 @@ class Deck(
             }
             screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
         }
-        confirmHomeCard()
+        if (!screen.hasDialog) screen.active?.let { confirmCard(it, foreground?.receivedAt ?: nowMillis()) }
         if (foregroundReports.isNotEmpty()) {
             guardReturnReplay(inputs)
             resolveReturn()
@@ -551,7 +551,7 @@ class Deck(
         foreground = reply
         val observed = screen.knownInputs.foreground(appId)?.id
         screen = screen.copy(active = observed.takeIf { screen.discovery == Discovery.CURRENT })
-        confirmHomeCard()
+        if (!screen.hasDialog) screen.active?.let { confirmCard(it, receivedAt) }
         val action = trackedRecovery(receivedAt) as? Recovery.Return ?: return
         if (appId == null) return
         val beforeReturn = pending?.replayUntil?.let { receivedAt < it - RECOVERY_WINDOW } == true
@@ -639,11 +639,10 @@ class Deck(
             }
             if (action == null) {
                 action = rejected?.match(input, screen.profile.home, report.receivedAt) ?: continue
-                if (current && (screen.denial as? SwitchDenial.Card)?.target == input) screen = screen.copy(denial = null)
                 unresolved = -1
             }
             // Confirm the requested port before an overlay can replace the foreground.
-            if (current && (pending?.operation as? Operation.Switch)?.target == input) clearCommand()
+            if (current) confirmCard(input, report.receivedAt)
             if (input != action.home) action = action.copy(departed = true)
             else if (action.departed) {
                 // A later unresolved app may be another input, even if this list omits its port.
@@ -709,10 +708,15 @@ class Deck(
         if (screen.storageFailure == StorageFailure.SAVE) save(screen.profile)
     }
 
-    private fun confirmHomeCard() {
+    private fun confirmCard(input: String, receivedAt: Long) {
+        val denial = screen.denial as? SwitchDenial.Card
+        if (denial != null && denial.target == input && receivedAt < denial.confirmBefore) {
+            screen = screen.copy(denial = null)
+        }
         val attempt = pending ?: return
         val selection = attempt.operation as? Operation.Switch ?: return
-        if (!screen.hasDialog && screen.active == selection.target) attempt.request?.let(::complete)
+        if (selection.target != input) return
+        if (screen.hasDialog) clearCommand() else attempt.request?.let(::complete)
     }
 
     fun select(id: String) {
@@ -854,14 +858,15 @@ class Deck(
         screen = when (attempt.operation) {
             is Operation.Switch -> {
                 val action = screen.recovery as? Recovery.Return
+                val expiresAt = (reply.receivedAt ?: nowMillis()) + REJECTION_WINDOW
                 if (sent && action != null && !action.departed) {
                     // webOS may announce the actual departure just after rejecting the switch.
-                    rejectedSwitch = RejectedSwitch(action, (reply.receivedAt ?: nowMillis()) + REJECTION_WINDOW)
+                    rejectedSwitch = RejectedSwitch(action, expiresAt)
                 }
                 screen.copy(
                     recovery = action?.takeIf { it.departed },
                     issue = if (reply.switchPermissionDenied) null else Problem.SWITCH,
-                    denial = if (reply.switchPermissionDenied) SwitchDenial.Card(attempt.operation.target) else null,
+                    denial = if (reply.switchPermissionDenied) SwitchDenial.Card(attempt.operation.target, expiresAt) else null,
                 )
             }
             is Operation.Return -> screen.copy(

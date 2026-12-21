@@ -1749,6 +1749,65 @@ class DeckTest {
         assertEquals(game.id, state.away)
     }
 
+    @Test fun timelyTargetAfterOtherInputClearsOnlyTheCardDenial() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Foreground(av.appId), deniedSwitch("switch-1"))
+        advanceTimeBy(500)
+        inject(away)
+        assertNull(state.problem)
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+        inject(home)
+        assertNull(state.problem)
+        assertFalse(state.hasDialog)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
+    @Test fun cardNoticeUsesReceiptTimeEvenWhenAnotherInputAlreadyOpenedReturn() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Foreground(av.appId))
+        val denial = deniedSwitch("switch-1")
+        advanceTimeBy(2_100)
+        inject(denial, away.copy(receivedAt = 2_000))
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        inject(home)
+        deck.select(game.id)
+        inject(Reply.Foreground(av.appId), deniedSwitch("switch-2"))
+        advanceTimeBy(2_100)
+        inject(away.copy(receivedAt = 4_099))
+        assertNull(state.problem)
+        deck.returnToFireTV()
+        inject(deniedSwitch("switch-3"), home)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertEquals(listOf(game.id, game.id, stick.id), link.switches)
+    }
+
+    @Test fun correctedListClearsCardDenialBeforeResolvingLaterManualHome() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Foreground(av.appId), deniedSwitch("switch-1"))
+        inject(Reply.Sources(listOf(stick, av)), away, Reply.Foreground("settings"))
+        advanceTimeBy(2_001)
+        inject(sources, home)
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
+    @Test fun timelyHomeCardConfirmationClearsDenialWithoutInventingReturn() = runTest {
+        ready()
+        inject(away)
+        deck.select(stick.id)
+        inject(deniedSwitch("switch-1"))
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        advanceTimeBy(500)
+        inject(home)
+        assertNull(state.problem)
+        assertFalse(state.hasDialog)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
     @Test fun lateSwitchRejectionCannotUndoObservedDeparture() = runTest {
         ready()
         deck.select(game.id)
