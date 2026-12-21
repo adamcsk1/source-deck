@@ -843,7 +843,8 @@ class Deck(
             return null
         }
         if (needsWakeRepair(attempt)) return Problem.SCREEN_ON
-        if (attempt.operation is Operation.Return) clearCommand() else clearPending()
+        // A corrected list can still identify a foreground report received before the rejection.
+        clearCommand()
         screen = when (attempt.operation) {
             is Operation.Switch -> {
                 val action = screen.recovery as? Recovery.Return

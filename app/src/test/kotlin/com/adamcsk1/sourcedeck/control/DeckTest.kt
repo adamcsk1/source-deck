@@ -1658,6 +1658,39 @@ class DeckTest {
         assertEquals(listOf(game.id, stick.id), link.switches)
     }
 
+    @Test fun deniedSwitchKeepsUnmappedDepartureUntilCorrectedList() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Sources(listOf(stick)), away, deniedSwitch("switch-1"))
+        assertFalse(state.hasDialog)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        advanceTimeBy(500)
+        inject(sources)
+        assertEquals(game.id, state.active)
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+        assertNull(state.problem)
+        advanceTimeBy(8_001)
+        assertNull(state.problem)
+        assertEquals(listOf(game.id), link.switches)
+        deck.returnToFireTV()
+        assertEquals(listOf(game.id, stick.id), link.switches)
+        inject(home)
+        assertNull(recovery.value)
+    }
+
+    @Test fun unresolvedDepartureBeforeRejectionSurvivesOverlayAndTaskRestore() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Sources(listOf(stick)), away, Reply.Foreground("settings"), Reply.Rejected("switch-1"))
+        advanceTimeBy(2_001)
+        val task = recreateTask()
+        inject(registered, sources)
+        assertEquals(Recovery.Return(game.id, stick.id, true), task.value?.restore(store.saved))
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
     @Test fun unrelatedDepartureDoesNotHideSwitchPermissionDenial() = runTest {
         ready()
         deck.select(game.id)
