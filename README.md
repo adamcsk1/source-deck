@@ -37,7 +37,7 @@ One-press return depends on Fire OS keeping SourceDeck active and receiving butt
 
 ## Install on Fire TV
 
-[Download the debug APK](https://github.com/adamcsk1/source-deck/releases/download/snapshot/source-deck-debug.apk) or [build it locally](#build). The [development snapshot](https://github.com/adamcsk1/source-deck/releases/tag/snapshot) is replaced when the current `main` commit passes all checks after a push or merge. Sign in to GitHub with repository access to download it.
+[Download the debug APK](https://github.com/adamcsk1/source-deck/releases/download/snapshot/source-deck-debug.apk) or [build it locally](#build). The [development snapshot](https://github.com/adamcsk1/source-deck/releases/tag/snapshot) is replaced when the current `main` commit passes all checks after a push or merge.
 
 Download the [SHA-256 checksum](https://github.com/adamcsk1/source-deck/releases/download/snapshot/source-deck-debug.apk.sha256) from the same snapshot. In PowerShell, compare `(Get-FileHash .\source-deck-debug.apk).Hash` with the hash in that file. On Linux, run `sha256sum -c source-deck-debug.apk.sha256` in the download folder.
 
