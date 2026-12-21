@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasText
@@ -230,6 +231,26 @@ class RemoteFlowTest {
         press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Pair again").assertExists()
         assertEquals(listOf("HDMI_1"), commands)
+    }
+
+    @Test fun deniedReturnShowsPairingAdviceOnceAfterManualReturn() {
+        launch()
+        press(KEYCODE_DPAD_CENTER)
+        ui.runOnIdle {
+            tv.replies.trySend(Reply.Foreground("console")).getOrThrow()
+            denySwitch = true
+        }
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Return to Fire TV").assertIsFocused()
+        ui.runOnIdle { tv.replies.trySend(Reply.Foreground("stick")).getOrThrow() }
+        ui.onNodeWithText("Return to Fire TV").assertDoesNotExist()
+        ui.onNodeWithText("Pair again", substring = true).assertIsDisplayed()
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Fire TV input").assertIsFocused()
+        press(KEYCODE_BACK)
+        ui.onNodeWithText("Console").assertIsFocused()
+        ui.onNodeWithText("Pair again", substring = true).assertDoesNotExist()
+        assertEquals(listOf("HDMI_1", "HDMI_2"), commands)
     }
 
     @Test fun freshOkReturnsAndBackDismissesWithoutAnExtraSwitch() {

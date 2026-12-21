@@ -1503,9 +1503,46 @@ class DeckTest {
         assertEquals(Problem.SWITCH_PERMISSION, state.problem)
         assertEquals(game.id, state.away)
         inject(home)
+        assertEquals(stick.id, state.active)
         assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertEquals(listOf(game.id, stick.id), link.switches)
+
+        deck.select(game.id)
+        assertNull(state.problem)
+        assertEquals(listOf(game.id, stick.id, game.id), link.switches)
+    }
+
+    @Test fun cancelAfterDeniedReturnKeepsAdviceUntilSettingsOpen() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Switched("switch-1"))
+        deck.returnToFireTV()
+        inject(deniedSwitch("switch-2"))
+        deck.cancelReturn()
+        assertFalse(state.hasDialog)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        deck.dismissSwitchPermissionNotice()
+        inject(home)
         assertNull(state.problem)
         assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
+    @Test fun successfulRetryClearsReturnPermissionDenial() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away, Reply.Switched("switch-1"))
+        deck.returnToFireTV()
+        inject(deniedSwitch("switch-2"))
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        advanceTimeBy(48_001)
+        assertEquals(listOf(game.id, stick.id), link.switches)
+        deck.returnToFireTV()
+        inject(Reply.Switched("switch-3"), home)
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        assertEquals(listOf(game.id, stick.id, stick.id), link.switches)
     }
 
     @Test fun permissionDenialAfterTargetForegroundKeepsReturnWithoutWarning() = runTest {

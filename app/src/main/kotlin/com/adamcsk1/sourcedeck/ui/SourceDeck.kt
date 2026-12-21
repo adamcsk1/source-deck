@@ -59,7 +59,10 @@ fun SourceDeck(deck: Deck) {
                 else NoPorts(state, deck)
             }
             settings -> Settings(state, deck) { settings = false }
-            else -> Sources(state, { settings = true }, deck::select, deck::turnScreenOff)
+            else -> Sources(state, {
+                deck.dismissSwitchPermissionNotice()
+                settings = true
+            }, deck::select, deck::turnScreenOff)
         }
         if (state.hasDialog) {
             val restore = if (state.wakeDialog) deck::turnScreenOn else deck::returnToFireTV

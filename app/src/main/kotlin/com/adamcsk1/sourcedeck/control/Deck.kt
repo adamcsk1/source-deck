@@ -881,10 +881,13 @@ class Deck(
     }
 
     private fun dismissReturn() {
-        val problem = screen.problem.takeUnless {
-            it == Problem.SWITCH || it == Problem.SWITCH_PERMISSION || it == Problem.TIMEOUT
-        }
+        // A permission denial may have appeared while another input was on screen.
+        val problem = screen.problem.takeUnless { it == Problem.SWITCH || it == Problem.TIMEOUT }
         screen = screen.copy(recovery = null, problem = problem)
+    }
+
+    fun dismissSwitchPermissionNotice() {
+        if (!screen.hasDialog && screen.problem == Problem.SWITCH_PERMISSION) screen = screen.copy(problem = null)
     }
 
     fun editConnection() {
