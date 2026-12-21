@@ -1740,6 +1740,47 @@ class DeckTest {
         assertEquals(listOf(stick.id), link.switches)
     }
 
+    @Test fun changedAppBeforeDenialCanBeIdentifiedBehindOverlay() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Foreground("new.console"), Reply.Foreground("settings"), deniedSwitch("switch-1"))
+        advanceTimeBy(2_001)
+        inject(Reply.Sources(listOf(game.copy(appId = "new.console"), stick)))
+        assertNull(state.active)
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+        assertNull(state.problem)
+        deck.returnToFireTV()
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
+    @Test fun changedAppAfterDenialUsesOriginalReceiptTimeWhenListArrivesLate() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(deniedSwitch("switch-1"))
+        advanceTimeBy(2_001)
+        inject(Reply.Foreground("new.console", receivedAt = 1_999))
+        inject(Reply.Sources(listOf(game.copy(appId = "new.console"), stick)))
+        assertEquals(game.id, state.active)
+        assertEquals(game.id, state.away)
+        assertNull(state.problem)
+        inject(home)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
+    @Test fun correctedAppCannotQualifyAReportAtTheDeadline() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(deniedSwitch("switch-1"), Reply.Foreground("settings"))
+        advanceTimeBy(2_000)
+        inject(Reply.Foreground("new.console"), Reply.Sources(listOf(game.copy(appId = "new.console"), stick)))
+        assertEquals(game.id, state.active)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+    }
+
     @Test fun unrelatedDepartureDoesNotHideSwitchPermissionDenial() = runTest {
         ready()
         deck.select(game.id)

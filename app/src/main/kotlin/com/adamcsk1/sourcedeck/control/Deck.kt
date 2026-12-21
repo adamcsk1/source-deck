@@ -158,6 +158,7 @@ class Deck(
     private val activeCommand get() = pending?.takeUnless { it.successOnly }
     private val unexpired get() = activeCommand?.takeIf { it.replayUntil == null || nowMillis() < it.replayUntil }
     private var rejectedSwitch: RejectedSwitch? = null
+    private val cardDeadline get() = rejectedSwitch?.expiresAt ?: (screen.denial as? SwitchDenial.Card)?.confirmBefore
     private var ackTimeout: Job? = null
 
     init {
@@ -536,7 +537,7 @@ class Deck(
         if (!screen.hasDialog) screen.active?.let { confirmCard(it, foreground?.receivedAt ?: nowMillis()) }
         if (foregroundReports.isNotEmpty()) {
             guardReturnReplay(inputs)
-            resolveReturn()
+            resolveReturn(refreshed = inputs != null)
         } else if (remapping && screen.active != null && screen.recovery is Recovery.Return) {
             // A second list can disambiguate the latest foreground app.
             foreground?.let(::acceptForeground)
@@ -603,7 +604,7 @@ class Deck(
         }
         if (reports.size == MAX_FOREGROUND_REPORTS) {
             // Only reports inside the original window can prove a remapped departure.
-            val deadline = rejectedSwitch?.expiresAt
+            val deadline = cardDeadline
             val overlay = reports.indexOfFirst {
                 it !== reports.first() && it.guardInput() == null && (deadline == null || it.receivedAt >= deadline)
             }
@@ -620,7 +621,7 @@ class Deck(
         if (screen.discovery != Discovery.CURRENT) saveRecovery()
     }
 
-    private fun resolveReturn() {
+    private fun resolveReturn(refreshed: Boolean = false) {
         // Replay observations, never commands, from the same starting point for cached and late lists.
         val current = screen.discovery == Discovery.CURRENT
         val rejected = rejectedSwitch
@@ -654,7 +655,11 @@ class Deck(
         }
         if (current) {
             if (action != null) rejectedSwitch = null
+            val deadline = cardDeadline
             val incomplete = unresolved >= 0 && when {
+                // Even a complete list can predate a change to the selected port's app ID.
+                !refreshed && pending?.operation is Operation.Switch -> true
+                !refreshed && deadline != null && foregroundReports[unresolved].receivedAt < deadline -> true
                 action != null -> !screen.knownInputs.identifies(action)
                 rejected != null -> !screen.knownInputs.identifies(rejected.action.away)
                 else -> false
