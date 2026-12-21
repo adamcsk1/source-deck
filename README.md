@@ -170,3 +170,7 @@ SourceDeck encrypts the saved connection and cards with an Android Keystore key.
 The [Fire TV banner](artwork/fire-tv.png) is 1280 × 720. Fire TV can center a sideloaded app's icon on its own background instead of showing the banner. On TVs running Android 8.0 or later, SourceDeck supplies a transparent icon for that tile.
 
 The PlayStation, Nintendo Switch, Apple TV, Amazon Fire TV and Chromecast paths are from [Simple Icons 13.21.0](https://github.com/simple-icons/simple-icons/tree/13.21.0). The Xbox path is from [11.14.0](https://github.com/simple-icons/simple-icons/tree/11.14.0). Simple Icons distributes these paths under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The trademarks belong to their respective owners.
+
+## License
+
+SourceDeck is licensed under the [MIT License](LICENSE). See [Artwork](#artwork) for third-party icon credits and licensing.
