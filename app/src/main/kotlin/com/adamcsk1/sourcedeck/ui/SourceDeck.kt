@@ -55,11 +55,14 @@ fun SourceDeck(deck: Deck) {
             state.phase == Phase.SETUP -> AddressScreen(state) { deck.connect(it) }
             state.phase != Phase.READY && !state.hasDialog -> ConnectionScreen(state, deck)
             state.home == null && !state.hasDialog -> {
-                if (state.inputs.any { it.hdmi }) HomePicker(state, deck::chooseHome)
+                if (state.inputs.any { it.hdmi }) HomePicker(state, deck)
                 else NoPorts(state, deck)
             }
             settings -> Settings(state, deck) { settings = false }
-            else -> Sources(state, { settings = true }, deck::select, deck::turnScreenOff)
+            else -> Sources(state, {
+                deck.dismissSwitchPermissionNotice()
+                settings = true
+            }, deck::select, deck::turnScreenOff)
         }
         if (state.hasDialog) {
             val restore = if (state.wakeDialog) deck::turnScreenOn else deck::returnToFireTV

@@ -213,6 +213,15 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
 }
 
 @Composable
+private fun RefreshSources(state: DeckState, deck: Deck) {
+    Action("Refresh sources", Modifier.fillMaxWidth().initialFocus()) { deck.connect(state.profile.address) }
+    if (state.problem == Problem.SWITCH_PERMISSION) {
+        Caption("The TV denied input switching. Pair again to renew access.", Warning)
+        Action("Pair again", Modifier.fillMaxWidth()) { deck.connect(state.profile.address, pairAgain = true) }
+    }
+}
+
+@Composable
 fun NoPorts(state: DeckState, deck: Deck) {
     if (state.discovery == Discovery.LOADING) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Heading("Refreshing sources…") }
@@ -226,23 +235,29 @@ fun NoPorts(state: DeckState, deck: Deck) {
         if (failed) Problem.INPUTS.message()
         else "The TV didn’t report an HDMI port for Fire TV. Check the TV connection and refresh its external inputs.",
     ) {
-        Action("Refresh sources", Modifier.fillMaxWidth().initialFocus()) { deck.connect(state.profile.address) }
+        RefreshSources(state, deck)
         Action("Change TV address", Modifier.fillMaxWidth(), onClick = deck::editConnection)
         if (state.canForget) Action("Forget TV", Modifier.fillMaxWidth()) { confirming = true }
     }
 }
 
 @Composable
-fun HomePicker(state: DeckState, choose: (String) -> Unit) {
+fun HomePicker(state: DeckState, deck: Deck, onChosen: () -> Unit = {}) {
+    val missing = state.profile.home != null && state.home == null
     SplitScreen(
         "Where’s Fire TV?",
-        "Select the HDMI port your Fire TV is plugged into. SourceDeck will switch back to this port when you press OK.",
+        if (missing) "Your saved Fire TV input is missing. Refresh sources or choose a new HDMI port if you moved Fire TV."
+        else "Select the HDMI port your Fire TV is plugged into. SourceDeck will switch back to this port when you press OK.",
     ) {
+        if (missing) RefreshSources(state, deck)
         state.inputs.filter { it.hdmi }.forEachIndexed { index, input ->
             Action(
-                input.port, Modifier.fillMaxWidth().initialFocus(if (state.home == null) index == 0 else input.id == state.home),
+                input.port, Modifier.fillMaxWidth().initialFocus(if (state.profile.home == null) index == 0 else input.id == state.home),
                 value = input.label.takeUnless { it.equals(input.port, true) }.orEmpty(),
-            ) { choose(input.id) }
+            ) {
+                deck.chooseHome(input.id)
+                onChosen()
+            }
         }
     }
 }

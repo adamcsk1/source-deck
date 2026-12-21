@@ -29,7 +29,7 @@ enum class StorageFailure { LOAD, SAVE, DELETE }
 enum class Discovery { LOADING, CURRENT, FAILED }
 
 enum class Problem {
-    ADDRESS, UNREACHABLE, CERTIFICATE, PAIRING, PROTOCOL, INPUTS, SWITCH, SWITCH_TIMEOUT, TIMEOUT,
+    ADDRESS, UNREACHABLE, CERTIFICATE, PAIRING, PROTOCOL, INPUTS, SWITCH, SWITCH_PERMISSION, SWITCH_TIMEOUT, TIMEOUT,
     SCREEN_OFF, SCREEN_ON, SCREEN_TIMEOUT
 }
 
@@ -60,7 +60,7 @@ private data class Pending(
     val timedOut: Boolean = false,
     val retriesLeft: Int = MAX_RETRIES,
     val afterHome: InputAfterHome = InputAfterHome.NONE,
-    val successOnly: Boolean = false,
+    val lateReplyOnly: Boolean = false,
 ) {
     val restoring get() = replayUntil != null
 }
@@ -68,6 +68,11 @@ private data class Pending(
 private data class RejectedSwitch(val action: Recovery.Return, val expiresAt: Long) {
     fun match(input: String?, home: String?, receivedAt: Long) =
         action.takeIf { receivedAt < expiresAt && input == it.away && home == it.home }
+}
+
+sealed interface SwitchDenial {
+    data class Card(val target: String, val confirmBefore: Long) : SwitchDenial
+    data object Return : SwitchDenial
 }
 
 data class DeckState(
@@ -78,7 +83,8 @@ data class DeckState(
     val active: String? = null,
     val recovery: Recovery? = null,
     val repairingWake: Boolean = false,
-    val problem: Problem? = null,
+    internal val issue: Problem? = null,
+    internal val denial: SwitchDenial? = null,
     val storageFailure: StorageFailure? = null,
     internal val stored: Profile = Profile(),
     val savingRecovery: Boolean = false,
@@ -86,6 +92,8 @@ data class DeckState(
     val address: String = profile.address,
     val certificate: String? = null,
 ) {
+    // Connection errors take priority until the same pairing is ready again.
+    val problem = issue ?: Problem.SWITCH_PERMISSION.takeIf { denial != null && phase == Phase.READY }
     val away get() = (recovery as? Recovery.Return)?.away
     val wakeDialog get() = recovery is Recovery.Wake
     val hasDialog get() = recovery != null
@@ -138,6 +146,7 @@ class Deck(
     private var connection: Job? = null
     private var link: TvLink? = null
     private var lastCardPress = 0L
+    private var lastCardApp: String? = null
     private var foreground: Reply.Foreground? = null
     private val foregroundReports = mutableListOf<ForegroundReport>()
     private var returnBeforeFallback: Recovery.Return? = null
@@ -146,10 +155,11 @@ class Deck(
     private var wakeFailures = 0
     private var nextRequest = 0L
     private var pending: Pending? = null
-    // Late success can still confirm the last request, but cannot authorize another send.
-    private val activeCommand get() = pending?.takeUnless { it.successOnly }
+    // A late reply can confirm the result or explain a denial, never authorize another send.
+    private val activeCommand get() = pending?.takeUnless { it.lateReplyOnly }
     private val unexpired get() = activeCommand?.takeIf { it.replayUntil == null || nowMillis() < it.replayUntil }
     private var rejectedSwitch: RejectedSwitch? = null
+    private val cardDeadline get() = rejectedSwitch?.expiresAt ?: (screen.denial as? SwitchDenial.Card)?.confirmBefore
     private var ackTimeout: Job? = null
 
     init {
@@ -237,7 +247,10 @@ class Deck(
         // Never overwrite a newer key committed by another controller.
         val retryRotation = rotating && latest.pairing?.key == stored.pairing?.key
         val merged = if (retryRotation) latest.copy(pairing = profile.pairing) else latest
-        screen = screen.copy(profile = merged, stored = latest, savingRecovery = retryRotation, storageFailure = null)
+        screen = screen.copy(
+            profile = merged, stored = latest, savingRecovery = retryRotation, storageFailure = null,
+            denial = screen.denial?.takeIf { merged.sameRecovery(profile) },
+        )
         if (retryRotation) saves.trySend(merged)
         return true
     }
@@ -309,7 +322,7 @@ class Deck(
         if (screen.phase == Phase.FORGETTING || screen.phase == Phase.LOADING || screen.storageFailure == StorageFailure.LOAD) return
         if (screen.hasDialog && (address != screen.profile.address || key == null && !screen.repairingWake)) return
         if (!isLocalAddress(address)) {
-            screen = screen.copy(problem = Problem.ADDRESS)
+            screen = screen.copy(issue = Problem.ADDRESS)
             return
         }
         connection?.cancel()
@@ -328,13 +341,16 @@ class Deck(
             if (!screen.repairingWake) legacyPanel = false
         }
         val repairReason = screen.problem.takeIf { screen.repairingWake }
-        screen = screen.copy(address = address, certificate = null, phase = Phase.CONNECTING, problem = repairReason)
+        screen = screen.copy(
+            address = address, certificate = null, phase = Phase.CONNECTING, issue = repairReason,
+            denial = screen.denial?.takeIf { key != null },
+        )
         connection = scope.launch {
             var retries = 0
             var clientKey = key
             while (isActive) {
                 if (clientKey != null) clientKey = pairedProfile(address, pin)?.pairing?.key ?: clientKey
-                screen = screen.copy(phase = Phase.CONNECTING, active = null, problem = repairReason.takeIf { screen.repairingWake })
+                screen = screen.copy(phase = Phase.CONNECTING, active = null, issue = repairReason.takeIf { screen.repairingWake })
                 foreground = null
                 var stable: Job? = null
                 val issue = try {
@@ -365,7 +381,7 @@ class Deck(
                 val retry = issue == Problem.UNREACHABLE && clientKey != null && retries < MAX_RETRIES
                 val repair = screen.wakeDialog && (screen.repairingWake || !retry)
                 if (repair) clearPending()
-                screen = screen.copy(phase = Phase.OFFLINE, problem = issue, repairingWake = repair)
+                screen = screen.copy(phase = Phase.OFFLINE, issue = issue, repairingWake = repair)
                 if (!retry) break
                 delay(1_000L shl retries++)
             }
@@ -395,7 +411,7 @@ class Deck(
                     Reply.Prompt -> {
                         // Approval on the LG remote does not authorize replaying an earlier OK.
                         clearCommand()
-                        screen = screen.copy(phase = Phase.PAIRING, repairingWake = screen.wakeDialog)
+                        screen = screen.copy(phase = Phase.PAIRING, repairingWake = screen.wakeDialog, denial = null)
                     }
                     is Reply.Rejected -> if (reply.request == WebOs.REGISTER) return@withTimeoutOrNull null
                     else -> continue
@@ -417,7 +433,7 @@ class Deck(
             // A paired TV can restore the panel or the verified port without listing any inputs.
             if (screen.repairingWake) wakeFailures = 0
             screen = screen.copy(
-                phase = Phase.READY, repairingWake = false, discovery = Discovery.LOADING, problem = null,
+                phase = Phase.READY, repairingWake = false, discovery = Discovery.LOADING, issue = null,
                 active = null,
             )
             unexpired?.let { send(it.copy(retriesLeft = it.retriesLeft - 1)) }
@@ -491,9 +507,18 @@ class Deck(
         return true
     }
 
-    private fun List<Input>.identifies(port: String) = foreground(find { it.id == port }?.appId)?.id == port
+    private fun List<Input>.appFor(port: String) = find { it.id == port }?.appId
+
+    private fun List<Input>.identifies(port: String) = foreground(appFor(port))?.id == port
 
     private fun List<Input>.identifies(action: Recovery.Return) = identifies(action.away) && identifies(action.home)
+
+    private fun List<Input>.refreshesCard(): Boolean {
+        val card = (pending?.operation as? Operation.Switch)?.target ?: (screen.denial as? SwitchDenial.Card)?.target
+            ?: return true
+        // A partial list can omit the card and then repeat the app ID seen at selection.
+        return appFor(card) != lastCardApp && identifies(card)
+    }
 
     private fun retainReplayGuard(inputs: List<Input>, action: Recovery.Return) {
         // Consecutive lists can omit different ports. Only keep missing mappings, newest usable one first.
@@ -508,6 +533,7 @@ class Deck(
 
     private fun finishDiscovery(inputs: List<Input>?) {
         val remapping = screen.discovery == Discovery.CURRENT && screen.active == null
+        val refreshed = inputs != null && (screen.discovery != Discovery.CURRENT || inputs.refreshesCard())
         screen = if (inputs == null) screen.copy(discovery = Discovery.FAILED) else {
             // An older mapping may veto an automatic switch, never confirm one.
             val action = trackedRecovery() as? Recovery.Return
@@ -519,10 +545,10 @@ class Deck(
             }
             screen.copy(phase = Phase.READY, discovery = Discovery.CURRENT, knownInputs = inputs, active = active)
         }
-        confirmHomeCard()
+        if (!screen.hasDialog) screen.active?.let { confirmCard(it, foreground?.receivedAt ?: nowMillis()) }
         if (foregroundReports.isNotEmpty()) {
             guardReturnReplay(inputs)
-            resolveReturn()
+            resolveReturn(refreshed)
         } else if (remapping && screen.active != null && screen.recovery is Recovery.Return) {
             // A second list can disambiguate the latest foreground app.
             foreground?.let(::acceptForeground)
@@ -537,7 +563,7 @@ class Deck(
         foreground = reply
         val observed = screen.knownInputs.foreground(appId)?.id
         screen = screen.copy(active = observed.takeIf { screen.discovery == Discovery.CURRENT })
-        confirmHomeCard()
+        if (!screen.hasDialog) screen.active?.let { confirmCard(it, receivedAt) }
         val action = trackedRecovery(receivedAt) as? Recovery.Return ?: return
         if (appId == null) return
         val beforeReturn = pending?.replayUntil?.let { receivedAt < it - RECOVERY_WINDOW } == true
@@ -546,7 +572,7 @@ class Deck(
         if (screen.discovery != Discovery.LOADING) return resolveReturn()
         // Offer blind Return immediately, but wait for the refreshed list to confirm departure.
         val provisional = rejectedSwitch?.match(observed, screen.profile.home, receivedAt) ?: return
-        screen = screen.copy(recovery = provisional, problem = null)
+        screen = screen.copy(recovery = provisional, issue = null)
     }
 
     private fun ForegroundReport.guardInput() = cachedInput ?: replayGuardInputs.foreground(appId)?.id
@@ -589,7 +615,7 @@ class Deck(
         }
         if (reports.size == MAX_FOREGROUND_REPORTS) {
             // Only reports inside the original window can prove a remapped departure.
-            val deadline = rejectedSwitch?.expiresAt
+            val deadline = cardDeadline
             val overlay = reports.indexOfFirst {
                 it !== reports.first() && it.guardInput() == null && (deadline == null || it.receivedAt >= deadline)
             }
@@ -606,12 +632,13 @@ class Deck(
         if (screen.discovery != Discovery.CURRENT) saveRecovery()
     }
 
-    private fun resolveReturn() {
+    private fun resolveReturn(refreshed: Boolean = false) {
         // Replay observations, never commands, from the same starting point for cached and late lists.
         val current = screen.discovery == Discovery.CURRENT
         val rejected = rejectedSwitch
-        var action = if (rejected == null) returnBeforeFallback ?: screen.recovery as? Recovery.Return else null
-        if (!current) returnBeforeFallback = action
+        val original = if (rejected == null) returnBeforeFallback ?: screen.recovery as? Recovery.Return else null
+        var action = original
+        if (!current) returnBeforeFallback = original
         var unresolved = -1
         var beforeUnresolved: Recovery.Return? = null
         for ((index, report) in foregroundReports.withIndex()) {
@@ -627,6 +654,8 @@ class Deck(
                 action = rejected?.match(input, screen.profile.home, report.receivedAt) ?: continue
                 unresolved = -1
             }
+            // Confirm the requested port before an overlay can replace the foreground.
+            if (current) confirmCard(input, report.receivedAt)
             if (input != action.home) action = action.copy(departed = true)
             else if (action.departed) {
                 // A later unresolved app may be another input, even if this list omits its port.
@@ -638,20 +667,28 @@ class Deck(
         }
         if (current) {
             if (action != null) rejectedSwitch = null
-            val incomplete = unresolved >= 0 && when {
+            val deadline = cardDeadline
+            // A stale list can map the selected app to another port, even behind an overlay.
+            val recheckCard = !refreshed && (pending?.operation is Operation.Switch ||
+                deadline != null && foregroundReports.any { it.receivedAt < deadline })
+            val incomplete = recheckCard || unresolved >= 0 && when {
                 action != null -> !screen.knownInputs.identifies(action)
                 rejected != null -> !screen.knownInputs.identifies(rejected.action.away)
                 else -> false
             }
-            if (incomplete) retainReportsFrom(unresolved, beforeUnresolved) else clearReports()
+            when {
+                recheckCard -> retainReportsFrom(0, original)
+                incomplete -> retainReportsFrom(unresolved, beforeUnresolved)
+                else -> clearReports()
+            }
             if (action == null) {
-                if (pending?.operation is Operation.Return) clearCommand(keepSuccess = incomplete)
+                if (pending?.operation is Operation.Return) clearCommand(keepReply = incomplete)
                 if (screen.recovery is Recovery.Return) dismissReturn()
                 return
             }
         }
         val reinstated = rejected != null && action != null && !screen.hasDialog
-        screen = screen.copy(recovery = action, problem = if (reinstated) null else screen.problem)
+        screen = screen.copy(recovery = action, issue = if (reinstated) null else screen.issue)
     }
 
     private fun retainReportsFrom(first: Int, original: Recovery.Return?) {
@@ -682,6 +719,7 @@ class Deck(
         if (screen.phase == Phase.FORGETTING || profile.address.isEmpty()) return
         screen = screen.copy(
             profile = profile,
+            denial = screen.denial?.takeIf { profile.sameRecovery(screen.profile) },
             savingRecovery = screen.savingRecovery || !profile.sameRecovery(screen.stored),
         )
         saves.trySend(profile)
@@ -691,22 +729,34 @@ class Deck(
         if (screen.storageFailure == StorageFailure.SAVE) save(screen.profile)
     }
 
-    private fun confirmHomeCard() {
+    private fun confirmCard(input: String, receivedAt: Long) {
+        val denial = screen.denial as? SwitchDenial.Card
+        if (denial != null && denial.target == input && receivedAt < denial.confirmBefore) {
+            screen = screen.copy(denial = null)
+        }
         val attempt = pending ?: return
         val selection = attempt.operation as? Operation.Switch ?: return
-        if (!screen.hasDialog && screen.active == selection.target) attempt.request?.let(::complete)
+        if (selection.target != input) return
+        if (screen.hasDialog) finishAwayCard() else attempt.request?.let(::complete)
+    }
+
+    private fun finishAwayCard() {
+        clearCommand()
+        if (screen.issue == Problem.TIMEOUT) screen = screen.copy(issue = null)
     }
 
     fun select(id: String) {
         if (!storage.canDepart) return
         val home = screen.home ?: return
         if (screen.phase != Phase.READY || screen.hasDialog || activeCommand != null) return
-        if (id == screen.active || screen.inputs.none { it.id == id }) return
+        if (id == screen.active) return
+        val selected = screen.inputs.find { it.id == id } ?: return
         if (id != home) {
             if (!screen.recoveryStored) return
             screen = screen.copy(recovery = Recovery.Return(id, home))
         }
         lastCardPress = nowMillis()
+        lastCardApp = selected.appId
         foreground = null
         send(Pending(Operation.Switch(id)))
     }
@@ -764,7 +814,7 @@ class Deck(
         val attempt = command.copy(request = request, timedOut = false)
         pending = attempt
         screen = screen.copy(
-            problem = null,
+            issue = null, denial = null,
             recovery = if (operation == Operation.ScreenOff) Recovery.Wake(legacyPanel) else screen.recovery,
         )
         if (link?.send(message) != true) {
@@ -778,17 +828,17 @@ class Deck(
                 connection?.cancel()
                 link = null
                 pending = null
-                screen = screen.copy(phase = Phase.OFFLINE, repairingWake = true, problem = Problem.SCREEN_TIMEOUT)
+                screen = screen.copy(phase = Phase.OFFLINE, repairingWake = true, issue = Problem.SCREEN_TIMEOUT)
                 return@launch
             }
-            // Selecting the Fire TV card has no Return dialog and must not block another card.
-            if (operation is Operation.Switch && !screen.hasDialog) {
-                pending = attempt.copy(successOnly = true)
-                screen = screen.copy(problem = Problem.SWITCH_TIMEOUT)
+            // Keep the request ID for a late reply without blocking the next OK or allowing retries.
+            if (operation is Operation.Switch) {
+                pending = attempt.copy(lateReplyOnly = true)
+                screen = screen.copy(issue = if (screen.hasDialog) Problem.TIMEOUT else Problem.SWITCH_TIMEOUT)
                 return@launch
             }
             pending = if (attempt.restoring) pending?.copy(timedOut = true) else null
-            screen = screen.copy(problem = if (screen.wakeDialog) Problem.SCREEN_TIMEOUT else Problem.TIMEOUT)
+            screen = screen.copy(issue = if (screen.wakeDialog) Problem.SCREEN_TIMEOUT else Problem.TIMEOUT)
         }
     }
 
@@ -801,29 +851,33 @@ class Deck(
 
     private fun complete(request: String) {
         val attempt = pending?.takeIf { it.request == request } ?: return
+        val operation = attempt.operation
+        val recovery = screen.recovery
+        // Only a newer departure or an unresolved report can supersede an outgoing switch reply.
+        if (operation is Operation.Switch && recovery is Recovery.Return &&
+            (recovery.departed || foregroundReports.any { it.cachedInput == null })
+        ) return finishAwayCard()
         clearPending()
         if (attempt.afterHome == InputAfterHome.CONFIRMED) return dismissReturn()
-        val operation = attempt.operation
         // Only a newer app seen after returning home can still change the acknowledged port.
         if (operation is Operation.Switch || operation is Operation.Return && attempt.afterHome == InputAfterHome.NONE) {
             foreground = null
         }
         screen = when (operation) {
-            is Operation.Switch -> screen.copy(
-                active = operation.target, problem = screen.problem.takeUnless { it == Problem.SWITCH_TIMEOUT },
-            )
-            is Operation.Return -> screen.copy(active = operation.home, recovery = null, problem = null)
+            is Operation.Switch -> screen.copy(active = operation.target, issue = null)
+            is Operation.Return -> screen.copy(active = operation.home, recovery = null, issue = null)
             Operation.ScreenOff -> screen
-            Operation.ScreenOn -> screen.copy(recovery = null, problem = null)
+            Operation.ScreenOn -> screen.copy(recovery = null, issue = null)
         }
     }
 
     private fun reject(reply: Reply.Rejected, sent: Boolean = true): Problem? {
-        if (pending?.successOnly == true && pending?.request == reply.request) {
+        val attempt = pending?.takeIf { it.request == reply.request } ?: return null
+        if (attempt.lateReplyOnly && !reply.switchPermissionDenied) {
             clearCommand()
             return null
         }
-        val attempt = unexpired?.takeIf { it.request == reply.request } ?: return null
+        if (!attempt.lateReplyOnly && unexpired == null) return null
         if (screen.wakeDialog && reply.missingService && !legacyPanel && (attempt.restoring || canTurnScreenOff())) {
             legacyPanel = true
             screen = screen.copy(recovery = Recovery.Wake(true))
@@ -831,19 +885,28 @@ class Deck(
             return null
         }
         if (needsWakeRepair(attempt)) return Problem.SCREEN_ON
-        if (attempt.operation is Operation.Return) clearCommand() else clearPending()
+        // A corrected list can still identify a foreground report received before the rejection.
+        clearCommand()
         screen = when (attempt.operation) {
             is Operation.Switch -> {
                 val action = screen.recovery as? Recovery.Return
+                val expiresAt = (reply.receivedAt ?: nowMillis()) + REJECTION_WINDOW
                 if (sent && action != null && !action.departed) {
                     // webOS may announce the actual departure just after rejecting the switch.
-                    rejectedSwitch = RejectedSwitch(action, (reply.receivedAt ?: nowMillis()) + REJECTION_WINDOW)
+                    rejectedSwitch = RejectedSwitch(action, expiresAt)
                 }
-                screen.copy(recovery = action?.takeIf { it.departed }, problem = Problem.SWITCH)
+                screen.copy(
+                    recovery = action?.takeIf { it.departed },
+                    issue = if (reply.switchPermissionDenied) null else Problem.SWITCH,
+                    denial = if (reply.switchPermissionDenied) SwitchDenial.Card(attempt.operation.target, expiresAt) else null,
+                )
             }
-            is Operation.Return -> screen.copy(problem = Problem.SWITCH)
-            Operation.ScreenOff -> screen.copy(recovery = null, problem = Problem.SCREEN_OFF)
-            Operation.ScreenOn -> screen.copy(problem = Problem.SCREEN_ON)
+            is Operation.Return -> screen.copy(
+                issue = if (reply.switchPermissionDenied) null else Problem.SWITCH,
+                denial = if (reply.switchPermissionDenied) SwitchDenial.Return else null,
+            )
+            Operation.ScreenOff -> screen.copy(recovery = null, issue = Problem.SCREEN_OFF)
+            Operation.ScreenOn -> screen.copy(issue = Problem.SCREEN_ON)
         }
         // Failed discovery defers cached home reports while Return is in flight.
         if (attempt.operation is Operation.Return && screen.discovery == Discovery.FAILED && foregroundReports.isNotEmpty()) {
@@ -852,9 +915,9 @@ class Deck(
         return null
     }
 
-    private fun clearCommand(keepSuccess: Boolean = false) {
+    private fun clearCommand(keepReply: Boolean = false) {
         ackTimeout?.cancel()
-        pending = if (keepSuccess) pending?.copy(successOnly = true) else null
+        pending = if (keepReply) pending?.copy(lateReplyOnly = true) else null
     }
 
     private fun clearPending() {
@@ -879,7 +942,14 @@ class Deck(
     }
 
     private fun dismissReturn() {
-        screen = screen.copy(recovery = null, problem = screen.problem.takeUnless { it == Problem.SWITCH || it == Problem.TIMEOUT })
+        val issue = screen.issue.takeUnless { it == Problem.SWITCH || it == Problem.TIMEOUT }
+        screen = screen.copy(recovery = null, issue = issue)
+    }
+
+    fun dismissSwitchPermissionNotice() {
+        if (!screen.hasDialog && screen.problem == Problem.SWITCH_PERMISSION) {
+            screen = screen.copy(denial = null)
+        }
     }
 
     fun editConnection() {
@@ -887,13 +957,13 @@ class Deck(
         clearPending()
         link = null
         if (screen.repairingWake && screen.phase != Phase.OFFLINE) {
-            screen = screen.copy(phase = Phase.OFFLINE, certificate = null, problem = screen.problem ?: Problem.PAIRING)
+            screen = screen.copy(phase = Phase.OFFLINE, certificate = null, issue = screen.problem ?: Problem.PAIRING)
             return
         }
         legacyPanel = false
         screen = screen.copy(
             phase = Phase.SETUP, knownInputs = emptyList(), active = null, recovery = null, repairingWake = false,
-            problem = null, certificate = null,
+            issue = null, denial = null, certificate = null,
         )
     }
 

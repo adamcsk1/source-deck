@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasText
@@ -36,6 +37,7 @@ class RemoteFlowTest {
     private val commands = mutableListOf<String>()
     private lateinit var deck: Deck
     private lateinit var tv: SimulatedTv
+    private var denySwitch = false
     private var rejectWake = false
     private var prompt = false
     private var rejectDiscovery = false
@@ -50,7 +52,7 @@ class RemoteFlowTest {
         }
     }
 
-    private inner class SimulatedTv(pin: String?) : TvLink {
+    private inner class SimulatedTv(val pin: String?, val key: String?) : TvLink {
         override val replies = Channel<Reply>(Channel.UNLIMITED)
         init {
             replies.trySend(when {
@@ -69,7 +71,7 @@ class RemoteFlowTest {
                 "getExternalInputList" -> if (rejectDiscovery) Reply.Rejected(id) else Reply.Sources(inputs)
                 "switchInput" -> {
                     commands.add(packet.getJSONObject("payload").getString("inputId"))
-                    Reply.Switched(id)
+                    if (denySwitch) Reply.Rejected(id, switchPermissionDenied = true) else Reply.Switched(id)
                 }
                 "turnOffScreen", "turnOnScreen" -> {
                     commands.add(method)
@@ -87,8 +89,8 @@ class RemoteFlowTest {
         ui.setContent {
             val scope = rememberCoroutineScope()
             val controller = remember {
-                Deck(scope, store, SystemClock::elapsedRealtime) { _, pin, _ ->
-                    SimulatedTv(pin).also { tv = it }
+                Deck(scope, store, SystemClock::elapsedRealtime) { _, pin, key ->
+                    SimulatedTv(pin, key).also { tv = it }
                 }.also { deck = it }
             }
             MaterialTheme { SourceDeck(controller) }
@@ -220,6 +222,123 @@ class RemoteFlowTest {
         assertEquals(listOf("turnOffScreen", "turnOnScreen"), commands)
     }
 
+    private fun approvePinnedRenewal() {
+        ui.onNodeWithText("Pair again").assertIsFocused()
+        ui.runOnIdle { prompt = true }
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Approve on your TV").assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals("fixture", tv.pin)
+            assertNull(tv.key)
+            denySwitch = false
+            rejectDiscovery = false
+            inputs = ports
+            tv.replies.trySend(Reply.Registered("renewed")).getOrThrow()
+        }
+        ui.onNodeWithText("Console").assertIsFocused()
+        ui.onNodeWithText("Pair again", substring = true).assertDoesNotExist()
+        assertEquals("fixture", store.saved.pairing?.fingerprint)
+        assertEquals("renewed", store.saved.pairing?.key)
+    }
+
+    @Test fun deniedSwitchAllowsPinnedPairAgainWithoutReplayingSwitch() {
+        denySwitch = true
+        launch()
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Return to Fire TV").assertDoesNotExist()
+        ui.onNodeWithText("Pair again", substring = true).assertIsDisplayed()
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Fire TV input").assertIsFocused()
+        repeat(5) { press(KEYCODE_DPAD_DOWN) }
+        approvePinnedRenewal()
+        assertEquals(listOf("HDMI_1"), commands)
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Return to Fire TV").assertIsFocused()
+        assertEquals(listOf("HDMI_1", "HDMI_1"), commands)
+    }
+
+    private fun denyReturnFromConsole() {
+        launch()
+        press(KEYCODE_DPAD_CENTER)
+        ui.runOnIdle {
+            tv.replies.trySend(Reply.Foreground("console")).getOrThrow()
+            denySwitch = true
+        }
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Return to Fire TV").assertIsFocused()
+    }
+
+    @Test fun deniedReturnShowsPairingAdviceOnceAfterManualReturn() {
+        denyReturnFromConsole()
+        ui.runOnIdle { tv.replies.trySend(Reply.Foreground("stick")).getOrThrow() }
+        ui.onNodeWithText("Return to Fire TV").assertDoesNotExist()
+        ui.onNodeWithText("Pair again", substring = true).assertIsDisplayed()
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Fire TV input").assertIsFocused()
+        press(KEYCODE_BACK)
+        ui.onNodeWithText("Console").assertIsFocused()
+        ui.onNodeWithText("Pair again", substring = true).assertDoesNotExist()
+        assertEquals(listOf("HDMI_1", "HDMI_2"), commands)
+    }
+
+    @Test fun deniedReturnOffersPinnedRenewalWhenDiscoveryFails() {
+        denyReturnFromConsole()
+        ui.runOnIdle {
+            rejectDiscovery = true
+            deck.connect(store.saved.address)
+        }
+        ui.onNodeWithText("Can’t refresh sources").assertIsDisplayed()
+        ui.onNodeWithText("denied input switching", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Refresh sources").assertIsFocused()
+        press(KEYCODE_DPAD_DOWN)
+        approvePinnedRenewal()
+        assertEquals(listOf("HDMI_1", "HDMI_2"), commands)
+    }
+
+    @Test fun missingSavedPortAllowsRefreshAndPinnedRenewalWithoutChoosingConsole() {
+        denyReturnFromConsole()
+        ui.runOnIdle {
+            inputs = ports.take(1)
+            deck.connect(store.saved.address)
+        }
+        ui.onNodeWithText("Return to Fire TV").assertIsFocused()
+        press(KEYCODE_BACK)
+        ui.onNodeWithText("Refresh sources").assertIsFocused()
+        ui.onNodeWithText("denied input switching", substring = true).assertIsDisplayed()
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Refresh sources").assertIsFocused()
+        assertEquals("HDMI_2", store.saved.home)
+        press(KEYCODE_DPAD_DOWN)
+        approvePinnedRenewal()
+        assertEquals("HDMI_2", store.saved.home)
+        assertEquals(listOf("HDMI_1", "HDMI_2"), commands)
+    }
+
+    @Test fun missingSavedPortStillAllowsDeliberateManualChoice() {
+        inputs = ports.take(1)
+        launch("Refresh sources")
+        ui.onNodeWithText("Pair again").assertDoesNotExist()
+        assertEquals("HDMI_2", store.saved.home)
+        press(KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("HDMI 1").assertIsFocused()
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Fire TV").assertIsFocused()
+        assertEquals("HDMI_1", store.saved.home)
+        assertTrue(commands.isEmpty())
+    }
+
+    @Test fun firstManualChoiceAndSettingsFocusTheExpectedPort() {
+        store.saved = store.saved.copy(home = null)
+        launch("HDMI 1")
+        ui.onNodeWithText("Refresh sources").assertDoesNotExist()
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Console").assertIsFocused()
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("HDMI 2").assertIsFocused()
+        ui.onNodeWithText("Refresh sources").assertDoesNotExist()
+        assertTrue(commands.isEmpty())
+    }
+
     @Test fun freshOkReturnsAndBackDismissesWithoutAnExtraSwitch() {
         launch()
         press(KEYCODE_DPAD_CENTER)
@@ -269,7 +388,7 @@ class RemoteFlowTest {
         try {
             val other = ui.runOnIdle {
                 inputs = ports
-                Deck(scope, store, SystemClock::elapsedRealtime) { _, pin, _ -> SimulatedTv(pin) }
+                Deck(scope, store, SystemClock::elapsedRealtime) { _, pin, key -> SimulatedTv(pin, key) }
             }
             ui.runOnIdle { other.turnScreenOff() }
             ui.onNodeWithText("Wake the TV first").assertExists()
@@ -295,6 +414,7 @@ class RemoteFlowTest {
         press(KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Can’t refresh sources").assertExists()
         ui.onNodeWithText("Refresh sources").assertIsFocused()
+        ui.onNodeWithText("Pair again").assertDoesNotExist()
         ui.onNodeWithText("Console").assertDoesNotExist()
         ui.runOnIdle { rejectDiscovery = false }
         press(KEYCODE_DPAD_CENTER)

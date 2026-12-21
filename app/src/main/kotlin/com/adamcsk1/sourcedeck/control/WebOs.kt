@@ -15,7 +15,12 @@ sealed interface Reply {
     data class Foreground(val appId: String?, val receivedAt: Long? = null) : Reply
     data class Switched(val request: String) : Reply
     data class ScreenChanged(val request: String) : Reply
-    data class Rejected(val request: String, val missingService: Boolean = false, val receivedAt: Long? = null) : Reply
+    data class Rejected(
+        val request: String,
+        val missingService: Boolean = false,
+        val receivedAt: Long? = null,
+        val switchPermissionDenied: Boolean = false,
+    ) : Reply
 }
 
 object WebOs {
@@ -29,8 +34,12 @@ object WebOs {
     private const val MAX_KEY = 512
 
     fun register(key: String?): String {
+        // Some webOS versions require LAUNCH for tv/switchInput, even for HDMI ports.
         val permissions = JSONArray(
-            listOf("READ_INPUT_DEVICE_LIST", "CONTROL_INPUT_TV", "READ_APP_STATUS", "READ_RUNNING_APPS", "CONTROL_TV_SCREEN"),
+            listOf(
+                "READ_INPUT_DEVICE_LIST", "CONTROL_INPUT_TV", "LAUNCH",
+                "READ_APP_STATUS", "READ_RUNNING_APPS", "CONTROL_TV_SCREEN",
+            ),
         )
         val manifest = JSONObject().put("manifestVersion", 1)
             .put("appVersion", "1.0")
@@ -96,7 +105,11 @@ object WebOs {
         }
         val result = payload?.opt("returnValue")
         if (type == "error" || result == false) {
-            return Reply.Rejected(id, missingService = message.optString("error").startsWith("404 "), receivedAt = receivedAt)
+            val error = message.optString("error")
+            return Reply.Rejected(
+                id, missingService = error.startsWith("404 "), receivedAt = receivedAt,
+                switchPermissionDenied = id.startsWith("switch-") && error.startsWith("401 "),
+            )
         }
         if (payload == null) return null
         if (payload.has("returnValue") && result !is Boolean) {

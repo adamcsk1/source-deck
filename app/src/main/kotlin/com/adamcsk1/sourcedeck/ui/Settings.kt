@@ -67,7 +67,7 @@ fun Settings(state: DeckState, deck: Deck, close: () -> Unit) {
             }
             if (state.canForget) Action("Forget TV", wide) { page = Page.FORGET }
         }
-        Page.HOME -> HomePicker(state) { deck.chooseHome(it); back() }
+        Page.HOME -> HomePicker(state, deck, ::back)
         Page.INPUTS -> SplitScreen("Source names & icons", "Choose an input to customize its card on this Fire TV.") {
             state.inputs.forEach { input ->
                 Action(input.port, wide.initialFocus(selected.id == input.id), value = state.title(input)) {
