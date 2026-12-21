@@ -222,6 +222,24 @@ class RemoteFlowTest {
         assertEquals(listOf("turnOffScreen", "turnOnScreen"), commands)
     }
 
+    private fun approvePinnedRenewal() {
+        ui.onNodeWithText("Pair again").assertIsFocused()
+        ui.runOnIdle { prompt = true }
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Approve on your TV").assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals("fixture", tv.pin)
+            assertNull(tv.key)
+            denySwitch = false
+            rejectDiscovery = false
+            tv.replies.trySend(Reply.Registered("renewed")).getOrThrow()
+        }
+        ui.onNodeWithText("Console").assertIsFocused()
+        ui.onNodeWithText("Pair again", substring = true).assertDoesNotExist()
+        assertEquals("fixture", store.saved.pairing?.fingerprint)
+        assertEquals("renewed", store.saved.pairing?.key)
+    }
+
     @Test fun deniedSwitchAllowsPinnedPairAgainWithoutReplayingSwitch() {
         denySwitch = true
         launch()
@@ -231,26 +249,14 @@ class RemoteFlowTest {
         press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Fire TV input").assertIsFocused()
         repeat(5) { press(KEYCODE_DPAD_DOWN) }
-        ui.onNodeWithText("Pair again").assertIsFocused()
-        ui.runOnIdle { prompt = true }
-        press(KEYCODE_DPAD_CENTER)
-        ui.onNodeWithText("Approve on your TV").assertIsDisplayed()
-        ui.runOnIdle {
-            assertEquals("fixture", tv.pin)
-            assertNull(tv.key)
-            denySwitch = false
-            tv.replies.trySend(Reply.Registered("renewed")).getOrThrow()
-        }
-        ui.onNodeWithText("Console").assertIsFocused()
-        assertEquals("fixture", store.saved.pairing?.fingerprint)
-        assertEquals("renewed", store.saved.pairing?.key)
+        approvePinnedRenewal()
         assertEquals(listOf("HDMI_1"), commands)
         press(KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Return to Fire TV").assertIsFocused()
         assertEquals(listOf("HDMI_1", "HDMI_1"), commands)
     }
 
-    @Test fun deniedReturnShowsPairingAdviceOnceAfterManualReturn() {
+    private fun denyReturnFromConsole() {
         launch()
         press(KEYCODE_DPAD_CENTER)
         ui.runOnIdle {
@@ -259,6 +265,10 @@ class RemoteFlowTest {
         }
         press(KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Return to Fire TV").assertIsFocused()
+    }
+
+    @Test fun deniedReturnShowsPairingAdviceOnceAfterManualReturn() {
+        denyReturnFromConsole()
         ui.runOnIdle { tv.replies.trySend(Reply.Foreground("stick")).getOrThrow() }
         ui.onNodeWithText("Return to Fire TV").assertDoesNotExist()
         ui.onNodeWithText("Pair again", substring = true).assertIsDisplayed()
@@ -267,6 +277,20 @@ class RemoteFlowTest {
         press(KEYCODE_BACK)
         ui.onNodeWithText("Console").assertIsFocused()
         ui.onNodeWithText("Pair again", substring = true).assertDoesNotExist()
+        assertEquals(listOf("HDMI_1", "HDMI_2"), commands)
+    }
+
+    @Test fun deniedReturnOffersPinnedRenewalWhenDiscoveryFails() {
+        denyReturnFromConsole()
+        ui.runOnIdle {
+            rejectDiscovery = true
+            deck.connect(store.saved.address)
+        }
+        ui.onNodeWithText("Can’t refresh sources").assertIsDisplayed()
+        ui.onNodeWithText("denied input switching", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Refresh sources").assertIsFocused()
+        press(KEYCODE_DPAD_DOWN)
+        approvePinnedRenewal()
         assertEquals(listOf("HDMI_1", "HDMI_2"), commands)
     }
 
@@ -345,6 +369,7 @@ class RemoteFlowTest {
         press(KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Can’t refresh sources").assertExists()
         ui.onNodeWithText("Refresh sources").assertIsFocused()
+        ui.onNodeWithText("Pair again").assertDoesNotExist()
         ui.onNodeWithText("Console").assertDoesNotExist()
         ui.runOnIdle { rejectDiscovery = false }
         press(KEYCODE_DPAD_CENTER)

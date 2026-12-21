@@ -221,12 +221,17 @@ fun NoPorts(state: DeckState, deck: Deck) {
     var confirming by remember(state.savedAddress) { mutableStateOf(false) }
     if (confirming && (state.canForget || state.wakeProtected)) return ForgetConfirmation(state, deck) { confirming = false }
     val failed = state.discovery == Discovery.FAILED
+    val denied = state.problem == Problem.SWITCH_PERMISSION
     SplitScreen(
         if (failed) "Can’t refresh sources" else "No HDMI inputs",
         if (failed) Problem.INPUTS.message()
         else "The TV didn’t report an HDMI port for Fire TV. Check the TV connection and refresh its external inputs.",
+        extra = {
+            if (denied) Caption("The TV denied input switching. Pair again to renew access.", Warning)
+        },
     ) {
         Action("Refresh sources", Modifier.fillMaxWidth().initialFocus()) { deck.connect(state.profile.address) }
+        if (denied) Action("Pair again", Modifier.fillMaxWidth()) { deck.connect(state.profile.address, pairAgain = true) }
         Action("Change TV address", Modifier.fillMaxWidth(), onClick = deck::editConnection)
         if (state.canForget) Action("Forget TV", Modifier.fillMaxWidth()) { confirming = true }
     }
