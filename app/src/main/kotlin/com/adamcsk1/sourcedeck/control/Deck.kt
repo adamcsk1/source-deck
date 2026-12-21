@@ -70,6 +70,11 @@ private data class RejectedSwitch(val action: Recovery.Return, val expiresAt: Lo
         action.takeIf { receivedAt < expiresAt && input == it.away && home == it.home }
 }
 
+sealed interface SwitchDenial {
+    data class Card(val target: String) : SwitchDenial
+    data object Return : SwitchDenial
+}
+
 data class DeckState(
     val profile: Profile = Profile(),
     val phase: Phase = Phase.LOADING,
@@ -79,7 +84,7 @@ data class DeckState(
     val recovery: Recovery? = null,
     val repairingWake: Boolean = false,
     internal val issue: Problem? = null,
-    internal val returnPermissionDenied: Boolean = false,
+    internal val denial: SwitchDenial? = null,
     val storageFailure: StorageFailure? = null,
     internal val stored: Profile = Profile(),
     val savingRecovery: Boolean = false,
@@ -87,8 +92,8 @@ data class DeckState(
     val address: String = profile.address,
     val certificate: String? = null,
 ) {
-    // A denied Return may not be visible until Fire TV is back on screen.
-    val problem = issue ?: Problem.SWITCH_PERMISSION.takeIf { returnPermissionDenied && phase == Phase.READY }
+    // Connection errors take priority until the same pairing is ready again.
+    val problem = issue ?: Problem.SWITCH_PERMISSION.takeIf { denial != null && phase == Phase.READY }
     val away get() = (recovery as? Recovery.Return)?.away
     val wakeDialog get() = recovery is Recovery.Wake
     val hasDialog get() = recovery != null
@@ -242,7 +247,7 @@ class Deck(
         val merged = if (retryRotation) latest.copy(pairing = profile.pairing) else latest
         screen = screen.copy(
             profile = merged, stored = latest, savingRecovery = retryRotation, storageFailure = null,
-            returnPermissionDenied = screen.returnPermissionDenied && merged.sameRecovery(profile),
+            denial = screen.denial?.takeIf { merged.sameRecovery(profile) },
         )
         if (retryRotation) saves.trySend(merged)
         return true
@@ -336,7 +341,7 @@ class Deck(
         val repairReason = screen.problem.takeIf { screen.repairingWake }
         screen = screen.copy(
             address = address, certificate = null, phase = Phase.CONNECTING, issue = repairReason,
-            returnPermissionDenied = screen.returnPermissionDenied && key != null,
+            denial = screen.denial?.takeIf { key != null },
         )
         connection = scope.launch {
             var retries = 0
@@ -404,7 +409,7 @@ class Deck(
                     Reply.Prompt -> {
                         // Approval on the LG remote does not authorize replaying an earlier OK.
                         clearCommand()
-                        screen = screen.copy(phase = Phase.PAIRING, repairingWake = screen.wakeDialog, returnPermissionDenied = false)
+                        screen = screen.copy(phase = Phase.PAIRING, repairingWake = screen.wakeDialog, denial = null)
                     }
                     is Reply.Rejected -> if (reply.request == WebOs.REGISTER) return@withTimeoutOrNull null
                     else -> continue
@@ -634,6 +639,7 @@ class Deck(
             }
             if (action == null) {
                 action = rejected?.match(input, screen.profile.home, report.receivedAt) ?: continue
+                if (current && (screen.denial as? SwitchDenial.Card)?.target == input) screen = screen.copy(denial = null)
                 unresolved = -1
             }
             // Confirm the requested port before an overlay can replace the foreground.
@@ -693,7 +699,7 @@ class Deck(
         if (screen.phase == Phase.FORGETTING || profile.address.isEmpty()) return
         screen = screen.copy(
             profile = profile,
-            returnPermissionDenied = screen.returnPermissionDenied && profile.sameRecovery(screen.profile),
+            denial = screen.denial?.takeIf { profile.sameRecovery(screen.profile) },
             savingRecovery = screen.savingRecovery || !profile.sameRecovery(screen.stored),
         )
         saves.trySend(profile)
@@ -776,7 +782,7 @@ class Deck(
         val attempt = command.copy(request = request, timedOut = false)
         pending = attempt
         screen = screen.copy(
-            issue = null, returnPermissionDenied = false,
+            issue = null, denial = null,
             recovery = if (operation == Operation.ScreenOff) Recovery.Wake(legacyPanel) else screen.recovery,
         )
         if (link?.send(message) != true) {
@@ -854,12 +860,13 @@ class Deck(
                 }
                 screen.copy(
                     recovery = action?.takeIf { it.departed },
-                    issue = if (reply.switchPermissionDenied) Problem.SWITCH_PERMISSION else Problem.SWITCH,
+                    issue = if (reply.switchPermissionDenied) null else Problem.SWITCH,
+                    denial = if (reply.switchPermissionDenied) SwitchDenial.Card(attempt.operation.target) else null,
                 )
             }
             is Operation.Return -> screen.copy(
                 issue = if (reply.switchPermissionDenied) null else Problem.SWITCH,
-                returnPermissionDenied = reply.switchPermissionDenied,
+                denial = if (reply.switchPermissionDenied) SwitchDenial.Return else null,
             )
             Operation.ScreenOff -> screen.copy(recovery = null, issue = Problem.SCREEN_OFF)
             Operation.ScreenOn -> screen.copy(issue = Problem.SCREEN_ON)
@@ -904,7 +911,7 @@ class Deck(
 
     fun dismissSwitchPermissionNotice() {
         if (!screen.hasDialog && screen.problem == Problem.SWITCH_PERMISSION) {
-            screen = screen.copy(issue = null, returnPermissionDenied = false)
+            screen = screen.copy(denial = null)
         }
     }
 
@@ -919,7 +926,7 @@ class Deck(
         legacyPanel = false
         screen = screen.copy(
             phase = Phase.SETUP, knownInputs = emptyList(), active = null, recovery = null, repairingWake = false,
-            issue = null, returnPermissionDenied = false, certificate = null,
+            issue = null, denial = null, certificate = null,
         )
     }
 

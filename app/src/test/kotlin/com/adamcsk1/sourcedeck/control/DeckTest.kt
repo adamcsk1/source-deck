@@ -1529,6 +1529,55 @@ class DeckTest {
         assertEquals(listOf(game.id, stick.id), link.switches)
     }
 
+    @Test fun deniedCardSurvivesReconnectAndRefreshWithoutReplayingSwitch() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(deniedSwitch("switch-1"))
+        link.close()
+        runCurrent()
+        assertEquals(Problem.UNREACHABLE, state.problem)
+        advanceTimeBy(1_001)
+        inject(registered, home, sources)
+        assertFalse(state.hasDialog)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        advanceTimeBy(1_000)
+        deck.connect(address)
+        runCurrent()
+        inject(registered, home, sources)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        deck.dismissSwitchPermissionNotice()
+        assertNull(state.problem)
+        assertEquals(listOf(game.id), links.flatMap { it.switches })
+    }
+
+    @Test fun cachedTargetCannotClearCardDenialIfFreshListDisprovesIt() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(deniedSwitch("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, away, remapped)
+        assertEquals(stick.id, state.active)
+        assertFalse(state.hasDialog)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        inject(home)
+        assertEquals(game.id, state.away)
+        assertNull(state.problem)
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun rotatedKeyClearsDeniedCardWithoutRetry() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(deniedSwitch("switch-1"))
+        link.close()
+        advanceTimeBy(1_001)
+        inject(Reply.Registered("renewed"), home, sources)
+        assertEquals("renewed", store.saved.pairing?.key)
+        assertNull(state.problem)
+        assertTrue(link.switches.isEmpty())
+    }
+
     @Test fun returnDenialSurvivesReconnectAndRefreshUntilSettingsOpen() = runTest {
         ready()
         deck.select(game.id)
