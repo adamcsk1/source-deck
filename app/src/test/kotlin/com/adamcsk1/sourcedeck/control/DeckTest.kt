@@ -2915,6 +2915,56 @@ class DeckTest {
         assertFalse(state.hasDialog)
     }
 
+    @Test fun permissionReplyAtCardTimeoutStillExplainsTheFailedSwitch() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(8_000)
+        runCurrent()
+        assertEquals(Problem.TIMEOUT, state.problem)
+        assertEquals(game.id, state.away)
+        inject(deniedSwitch("switch-1"))
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertFalse(state.hasDialog)
+        advanceTimeBy(1_999)
+        inject(away)
+        assertEquals(game.id, state.away)
+        assertNull(state.problem)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
+    @Test fun lateTargetRetiresOnlyItsOwnCardTimeout() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(8_001)
+        inject(away, deniedSwitch("switch-1"))
+        assertNull(state.problem)
+        assertEquals(game.id, state.away)
+        deck.returnToFireTV()
+        advanceTimeBy(8_001)
+        inject(away, deniedSwitch("switch-1"))
+        assertEquals(Problem.TIMEOUT, state.problem)
+        inject(home)
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
+    @Test fun lateCardSuccessCannotReplaceAnotherObservedInput() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(8_001)
+        inject(Reply.Foreground(av.appId), Reply.Switched("switch-1"))
+        assertEquals(av.id, state.active)
+        assertNull(state.problem)
+        assertEquals(game.id, state.away)
+        link.close()
+        advanceTimeBy(1_001)
+        inject(registered, sources)
+        assertTrue(link.switches.isEmpty())
+        deck.returnToFireTV()
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
     @Test fun timeoutPreservesBlindReturnAndSendFailureAllowsRetry() = runTest {
         ready()
         link.writable = false

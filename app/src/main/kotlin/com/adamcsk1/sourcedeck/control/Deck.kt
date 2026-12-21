@@ -721,7 +721,12 @@ class Deck(
         val attempt = pending ?: return
         val selection = attempt.operation as? Operation.Switch ?: return
         if (selection.target != input) return
-        if (screen.hasDialog) clearCommand() else attempt.request?.let(::complete)
+        if (screen.hasDialog) finishAwayCard() else attempt.request?.let(::complete)
+    }
+
+    private fun finishAwayCard() {
+        clearCommand()
+        if (screen.issue == Problem.TIMEOUT) screen = screen.copy(issue = null)
     }
 
     fun select(id: String) {
@@ -808,10 +813,10 @@ class Deck(
                 screen = screen.copy(phase = Phase.OFFLINE, repairingWake = true, issue = Problem.SCREEN_TIMEOUT)
                 return@launch
             }
-            // Selecting the Fire TV card has no Return dialog and must not block another card.
-            if (operation is Operation.Switch && !screen.hasDialog) {
+            // Keep the request ID for a late reply without blocking the next OK or allowing retries.
+            if (operation is Operation.Switch) {
                 pending = attempt.copy(lateReplyOnly = true)
-                screen = screen.copy(issue = Problem.SWITCH_TIMEOUT)
+                screen = screen.copy(issue = if (screen.hasDialog) Problem.TIMEOUT else Problem.SWITCH_TIMEOUT)
                 return@launch
             }
             pending = if (attempt.restoring) pending?.copy(timedOut = true) else null
@@ -828,6 +833,8 @@ class Deck(
 
     private fun complete(request: String) {
         val attempt = pending?.takeIf { it.request == request } ?: return
+        // A delayed acknowledgement must not overwrite a newer manual input or its Return evidence.
+        if (attempt.lateReplyOnly && attempt.operation is Operation.Switch && screen.hasDialog) return finishAwayCard()
         clearPending()
         if (attempt.afterHome == InputAfterHome.CONFIRMED) return dismissReturn()
         val operation = attempt.operation
