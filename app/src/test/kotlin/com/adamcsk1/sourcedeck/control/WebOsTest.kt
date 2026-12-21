@@ -13,14 +13,18 @@ class WebOsTest {
         assertFalse(payload.has("client-key"))
         assertEquals("PROMPT", payload.getString("pairingType"))
         assertFalse(payload.getBoolean("forcePairing"))
-        val permissions = payload.getJSONObject("manifest").getJSONArray("permissions").toString()
-        assertTrue(permissions.contains("CONTROL_INPUT_TV"))
-        assertTrue(permissions.contains("READ_INPUT_DEVICE_LIST"))
-        assertTrue(permissions.contains("CONTROL_TV_SCREEN"))
-        assertFalse(permissions.contains("CONTROL_POWER"))
-        assertFalse(permissions.contains("READ_INSTALLED_APPS"))
-        val reconnect = JSONObject(WebOs.register("saved"))
-        assertEquals("saved", reconnect.getJSONObject("payload").getString("client-key"))
+        val reconnect = JSONObject(WebOs.register("saved")).getJSONObject("payload")
+        assertEquals("saved", reconnect.getString("client-key"))
+        for (registration in listOf(payload, reconnect)) {
+            val array = registration.getJSONObject("manifest").getJSONArray("permissions")
+            val permissions = List(array.length(), array::getString)
+            assertTrue("tv/switchInput requires LAUNCH", permissions.contains("LAUNCH"))
+            assertTrue(permissions.contains("CONTROL_INPUT_TV"))
+            assertTrue(permissions.contains("READ_INPUT_DEVICE_LIST"))
+            assertTrue(permissions.contains("CONTROL_TV_SCREEN"))
+            assertFalse(permissions.contains("CONTROL_POWER"))
+            assertFalse(permissions.contains("READ_INSTALLED_APPS"))
+        }
     }
 
     @Test fun onlyExternalDevicesRequestedAndSwitchUsesPortId() {

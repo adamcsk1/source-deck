@@ -29,8 +29,12 @@ object WebOs {
     private const val MAX_KEY = 512
 
     fun register(key: String?): String {
+        // Some webOS versions require LAUNCH for tv/switchInput, even for HDMI ports.
         val permissions = JSONArray(
-            listOf("READ_INPUT_DEVICE_LIST", "CONTROL_INPUT_TV", "READ_APP_STATUS", "READ_RUNNING_APPS", "CONTROL_TV_SCREEN"),
+            listOf(
+                "READ_INPUT_DEVICE_LIST", "CONTROL_INPUT_TV", "LAUNCH",
+                "READ_APP_STATUS", "READ_RUNNING_APPS", "CONTROL_TV_SCREEN",
+            ),
         )
         val manifest = JSONObject().put("manifestVersion", 1)
             .put("appVersion", "1.0")
