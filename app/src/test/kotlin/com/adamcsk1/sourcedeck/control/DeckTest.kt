@@ -30,6 +30,7 @@ class DeckTest {
     private val av = Input("AV_1", "DVD", "tv.av", false)
     private val sources = Reply.Sources(listOf(game, stick, av))
     private val remapped = Reply.Sources(listOf(game.copy(appId = stick.appId), stick.copy(appId = game.appId)))
+    private val correctedConsole = Reply.Sources(listOf(game.copy(appId = av.appId), stick, av.copy(appId = "new.av")))
     private val home = Reply.Foreground(stick.appId)
     private val away = Reply.Foreground(game.appId)
     private val registered = Reply.Registered("saved")
@@ -1788,6 +1789,55 @@ class DeckTest {
         assertEquals(av.id, state.active)
         assertEquals(Problem.SWITCH_PERMISSION, state.problem)
         assertEquals(game.id, state.away)
+    }
+
+    @Test fun correctedPortClearsCardDenialEvenWithReturnOpen() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Foreground(av.appId), deniedSwitch("switch-1"))
+        advanceTimeBy(2_001)
+        inject(correctedConsole)
+        assertEquals(game.id, state.active)
+        assertNull(state.problem)
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+        inject(home)
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
+    @Test fun correctedPortBehindOverlayRetiresSwitchBeforeDenial() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Foreground(av.appId), Reply.Foreground("settings"), sources, correctedConsole)
+        inject(deniedSwitch("switch-1"))
+        assertNull(state.active)
+        assertNull(state.problem)
+        assertEquals(game.id, state.away)
+        deck.returnToFireTV()
+        inject(deniedSwitch("switch-2"))
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
+    @Test fun correctedPortRestoresReturnOnlyForTimelyReportsAfterDenial() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(deniedSwitch("switch-1"))
+        advanceTimeBy(2_001)
+        inject(Reply.Foreground(av.appId, receivedAt = 1_999), Reply.Foreground("settings"))
+        inject(Reply.Sources(listOf(stick, av)), sources, correctedConsole)
+        assertNull(state.problem)
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+        inject(home, sources)
+        deck.select(game.id)
+        inject(deniedSwitch("switch-2"))
+        advanceTimeBy(2_000)
+        inject(Reply.Foreground(av.appId), correctedConsole)
+        assertEquals(game.id, state.active)
+        assertFalse(state.hasDialog)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertEquals(listOf(game.id, game.id), link.switches)
     }
 
     @Test fun timelyTargetAfterOtherInputClearsOnlyTheCardDenial() = runTest {

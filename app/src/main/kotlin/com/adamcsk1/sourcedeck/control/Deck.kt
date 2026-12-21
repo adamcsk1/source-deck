@@ -146,6 +146,7 @@ class Deck(
     private var connection: Job? = null
     private var link: TvLink? = null
     private var lastCardPress = 0L
+    private var lastCardApp: String? = null
     private var foreground: Reply.Foreground? = null
     private val foregroundReports = mutableListOf<ForegroundReport>()
     private var returnBeforeFallback: Recovery.Return? = null
@@ -506,9 +507,18 @@ class Deck(
         return true
     }
 
-    private fun List<Input>.identifies(port: String) = foreground(find { it.id == port }?.appId)?.id == port
+    private fun List<Input>.appFor(port: String) = find { it.id == port }?.appId
+
+    private fun List<Input>.identifies(port: String) = foreground(appFor(port))?.id == port
 
     private fun List<Input>.identifies(action: Recovery.Return) = identifies(action.away) && identifies(action.home)
+
+    private fun List<Input>.refreshesCard(): Boolean {
+        val card = (pending?.operation as? Operation.Switch)?.target ?: (screen.denial as? SwitchDenial.Card)?.target
+            ?: return true
+        // A partial list can omit the card and then repeat the app ID seen at selection.
+        return appFor(card) != lastCardApp && identifies(card)
+    }
 
     private fun retainReplayGuard(inputs: List<Input>, action: Recovery.Return) {
         // Consecutive lists can omit different ports. Only keep missing mappings, newest usable one first.
@@ -523,6 +533,7 @@ class Deck(
 
     private fun finishDiscovery(inputs: List<Input>?) {
         val remapping = screen.discovery == Discovery.CURRENT && screen.active == null
+        val refreshed = inputs != null && (screen.discovery != Discovery.CURRENT || inputs.refreshesCard())
         screen = if (inputs == null) screen.copy(discovery = Discovery.FAILED) else {
             // An older mapping may veto an automatic switch, never confirm one.
             val action = trackedRecovery() as? Recovery.Return
@@ -537,7 +548,7 @@ class Deck(
         if (!screen.hasDialog) screen.active?.let { confirmCard(it, foreground?.receivedAt ?: nowMillis()) }
         if (foregroundReports.isNotEmpty()) {
             guardReturnReplay(inputs)
-            resolveReturn(refreshed = inputs != null)
+            resolveReturn(refreshed)
         } else if (remapping && screen.active != null && screen.recovery is Recovery.Return) {
             // A second list can disambiguate the latest foreground app.
             foreground?.let(::acceptForeground)
@@ -625,8 +636,9 @@ class Deck(
         // Replay observations, never commands, from the same starting point for cached and late lists.
         val current = screen.discovery == Discovery.CURRENT
         val rejected = rejectedSwitch
-        var action = if (rejected == null) returnBeforeFallback ?: screen.recovery as? Recovery.Return else null
-        if (!current) returnBeforeFallback = action
+        val original = if (rejected == null) returnBeforeFallback ?: screen.recovery as? Recovery.Return else null
+        var action = original
+        if (!current) returnBeforeFallback = original
         var unresolved = -1
         var beforeUnresolved: Recovery.Return? = null
         for ((index, report) in foregroundReports.withIndex()) {
@@ -656,15 +668,19 @@ class Deck(
         if (current) {
             if (action != null) rejectedSwitch = null
             val deadline = cardDeadline
-            val incomplete = unresolved >= 0 && when {
-                // Even a complete list can predate a change to the selected port's app ID.
-                !refreshed && pending?.operation is Operation.Switch -> true
-                !refreshed && deadline != null && foregroundReports[unresolved].receivedAt < deadline -> true
+            // A stale list can map the selected app to another port, even behind an overlay.
+            val recheckCard = !refreshed && (pending?.operation is Operation.Switch ||
+                deadline != null && foregroundReports.any { it.receivedAt < deadline })
+            val incomplete = recheckCard || unresolved >= 0 && when {
                 action != null -> !screen.knownInputs.identifies(action)
                 rejected != null -> !screen.knownInputs.identifies(rejected.action.away)
                 else -> false
             }
-            if (incomplete) retainReportsFrom(unresolved, beforeUnresolved) else clearReports()
+            when {
+                recheckCard -> retainReportsFrom(0, original)
+                incomplete -> retainReportsFrom(unresolved, beforeUnresolved)
+                else -> clearReports()
+            }
             if (action == null) {
                 if (pending?.operation is Operation.Return) clearCommand(keepReply = incomplete)
                 if (screen.recovery is Recovery.Return) dismissReturn()
@@ -733,12 +749,14 @@ class Deck(
         if (!storage.canDepart) return
         val home = screen.home ?: return
         if (screen.phase != Phase.READY || screen.hasDialog || activeCommand != null) return
-        if (id == screen.active || screen.inputs.none { it.id == id }) return
+        if (id == screen.active) return
+        val selected = screen.inputs.find { it.id == id } ?: return
         if (id != home) {
             if (!screen.recoveryStored) return
             screen = screen.copy(recovery = Recovery.Return(id, home))
         }
         lastCardPress = nowMillis()
+        lastCardApp = selected.appId
         foreground = null
         send(Pending(Operation.Switch(id)))
     }
@@ -837,7 +855,7 @@ class Deck(
         val recovery = screen.recovery
         // Only a newer departure or an unresolved report can supersede an outgoing switch reply.
         if (operation is Operation.Switch && recovery is Recovery.Return &&
-            (recovery.departed || foregroundReports.isNotEmpty())
+            (recovery.departed || foregroundReports.any { it.cachedInput == null })
         ) return finishAwayCard()
         clearPending()
         if (attempt.afterHome == InputAfterHome.CONFIRMED) return dismissReturn()
