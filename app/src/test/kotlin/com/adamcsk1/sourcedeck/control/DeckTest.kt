@@ -1560,6 +1560,32 @@ class DeckTest {
         assertEquals(listOf(game.id, stick.id), link.switches)
     }
 
+    @Test fun overlayCannotReviveDenialAfterConfirmedSwitch() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away, Reply.Foreground("settings"), deniedSwitch("switch-1"))
+        assertNull(state.active)
+        assertNull(state.problem)
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+        inject(away, home)
+        assertFalse(state.hasDialog)
+        assertNull(state.problem)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
+    @Test fun refreshedListCanConfirmTargetBehindOverlayBeforeLateDenial() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Sources(listOf(stick)), away, Reply.Foreground("settings"))
+        inject(sources, deniedSwitch("switch-1"))
+        assertNull(state.problem)
+        assertEquals(Recovery.Return(game.id, stick.id, true), state.recovery)
+        deck.returnToFireTV()
+        inject(deniedSwitch("switch-2"))
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
     @Test fun unrelatedDepartureDoesNotHideSwitchPermissionDenial() = runTest {
         ready()
         deck.select(game.id)

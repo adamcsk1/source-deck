@@ -627,6 +627,8 @@ class Deck(
                 action = rejected?.match(input, screen.profile.home, report.receivedAt) ?: continue
                 unresolved = -1
             }
+            // Confirm the requested port before an overlay can replace the foreground.
+            if (current && (pending?.operation as? Operation.Switch)?.target == input) clearCommand()
             if (input != action.home) action = action.copy(departed = true)
             else if (action.departed) {
                 // A later unresolved app may be another input, even if this list omits its port.
@@ -835,7 +837,6 @@ class Deck(
         val switchProblem = if (reply.switchPermissionDenied) Problem.SWITCH_PERMISSION else Problem.SWITCH
         screen = when (attempt.operation) {
             is Operation.Switch -> {
-                if (screen.active == attempt.operation.target) return null
                 val action = screen.recovery as? Recovery.Return
                 if (sent && action != null && !action.departed) {
                     // webOS may announce the actual departure just after rejecting the switch.
