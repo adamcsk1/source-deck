@@ -1482,15 +1482,15 @@ class DeckTest {
         assertEquals(listOf(game.id, game.id, stick.id, stick.id), link.switches)
     }
 
-    @Test fun switchPermissionDenialPreservesReturnIfTheTvStillChangesInputs() = runTest {
-        fun denied(id: String) = checkNotNull(WebOs.parse(
-            """{"type":"error","id":"$id","error":"401 insufficient permissions","payload":{}}""",
-            testScheduler.currentTime,
-        ))
+    private fun TestScope.deniedSwitch(id: String) = checkNotNull(WebOs.parse(
+        """{"type":"error","id":"$id","error":"401 insufficient permissions","payload":{}}""",
+        testScheduler.currentTime,
+    ))
 
+    @Test fun switchPermissionDenialPreservesReturnIfTheTvStillChangesInputs() = runTest {
         ready()
         deck.select(game.id)
-        inject(denied("switch-1"))
+        inject(deniedSwitch("switch-1"))
         assertEquals(Problem.SWITCH_PERMISSION, state.problem)
         assertFalse(state.hasDialog)
         assertEquals(stick.id, state.active)
@@ -1499,7 +1499,7 @@ class DeckTest {
         assertEquals(game.id, state.away)
         assertNull(state.problem)
         deck.returnToFireTV()
-        inject(denied("switch-2"))
+        inject(deniedSwitch("switch-2"))
         assertEquals(Problem.SWITCH_PERMISSION, state.problem)
         assertEquals(game.id, state.away)
         inject(home)
@@ -1508,11 +1508,36 @@ class DeckTest {
         assertEquals(listOf(game.id, stick.id), link.switches)
     }
 
+    @Test fun permissionDenialAfterTargetForegroundKeepsReturnWithoutWarning() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away, deniedSwitch("switch-1"))
+        assertEquals(game.id, state.active)
+        assertNull(state.problem)
+        advanceTimeBy(8_001)
+        assertNull(state.problem)
+        assertEquals(Recovery.Return(game.id, stick.id, true), recovery.value?.restore(store.saved))
+        deck.returnToFireTV()
+        inject(home)
+        assertFalse(state.hasDialog)
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
+    @Test fun unrelatedDepartureDoesNotHideSwitchPermissionDenial() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Foreground(av.appId), deniedSwitch("switch-1"))
+        assertEquals(av.id, state.active)
+        assertEquals(Problem.SWITCH_PERMISSION, state.problem)
+        assertEquals(game.id, state.away)
+    }
+
     @Test fun lateSwitchRejectionCannotUndoObservedDeparture() = runTest {
         ready()
         deck.select(game.id)
         inject(away, Reply.Rejected("switch-1"))
         assertEquals(game.id, state.away)
+        assertNull(state.problem)
         deck.returnToFireTV()
         assertEquals(listOf(game.id, stick.id), link.switches)
         inject(home)

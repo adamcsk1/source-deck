@@ -835,6 +835,7 @@ class Deck(
         val switchProblem = if (reply.switchPermissionDenied) Problem.SWITCH_PERMISSION else Problem.SWITCH
         screen = when (attempt.operation) {
             is Operation.Switch -> {
+                if (screen.active == attempt.operation.target) return null
                 val action = screen.recovery as? Recovery.Return
                 if (sent && action != null && !action.departed) {
                     // webOS may announce the actual departure just after rejecting the switch.
