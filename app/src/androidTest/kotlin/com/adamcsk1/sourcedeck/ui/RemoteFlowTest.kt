@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.tv.material3.MaterialTheme
 import com.adamcsk1.sourcedeck.control.*
@@ -324,6 +325,38 @@ class RemoteFlowTest {
         press(KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Fire TV").assertIsFocused()
         assertEquals("HDMI_1", store.saved.home)
+        assertTrue(commands.isEmpty())
+    }
+
+    @Test fun settingsCenterLabelsWithTheirValuesAndOmitEmptySpacing() {
+        val longName = "Living room game console with surround sound and a Blu-ray player"
+        inputs = listOf(ports[0].copy(label = longName), ports[1].copy(label = "HDMI 2"))
+        launch(longName)
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
+
+        fun textBounds(text: String) = ui.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        fun assertCentered(label: String, value: String? = null) {
+            val button = ui.onNodeWithText(label).assertIsFocused().fetchSemanticsNode().boundsInRoot
+            val title = textBounds(label)
+            val end = value?.let(::textBounds)
+            if (end != null) assertEquals(with(ui.density) { 10.dp.toPx() }, end.left - title.right, 2f)
+            assertEquals(button.center.x, (title.left + (end ?: title).right) / 2, 1f)
+        }
+
+        assertCentered("Fire TV input", "HDMI 2")
+        press(KEYCODE_DPAD_CENTER)
+        assertCentered("HDMI 2")
+        val layouts = mutableListOf<TextLayoutResult>()
+        ui.onNodeWithText(longName, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(layouts.single().isLineEllipsized(0))
+
+        press(KEYCODE_BACK, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN)
+        assertCentered("Show disconnected", "On")
+        press(KEYCODE_DPAD_CENTER)
+        assertCentered("Show disconnected", "Off")
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER, KEYCODE_DPAD_CENTER)
+        assertCentered("Icon", "Automatic")
         assertTrue(commands.isEmpty())
     }
 

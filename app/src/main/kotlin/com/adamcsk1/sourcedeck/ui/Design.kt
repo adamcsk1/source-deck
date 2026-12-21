@@ -128,11 +128,10 @@ fun Action(
             .border(1.dp, Chalk.copy(alpha = 0.12f), shape)
             .pressable({ focused = it }, onClick).padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (value == null) Arrangement.Center else Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
     ) {
         Text(text, color = if (focused) Ink else Chalk, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        if (value != null) {
-            Spacer(Modifier.width(10.dp))
+        if (!value.isNullOrBlank()) {
             Text(value, color = if (focused) Ink else Mist, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
