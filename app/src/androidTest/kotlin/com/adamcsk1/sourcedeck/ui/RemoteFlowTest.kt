@@ -232,6 +232,7 @@ class RemoteFlowTest {
             assertNull(tv.key)
             denySwitch = false
             rejectDiscovery = false
+            inputs = ports
             tv.replies.trySend(Reply.Registered("renewed")).getOrThrow()
         }
         ui.onNodeWithText("Console").assertIsFocused()
@@ -292,6 +293,50 @@ class RemoteFlowTest {
         press(KEYCODE_DPAD_DOWN)
         approvePinnedRenewal()
         assertEquals(listOf("HDMI_1", "HDMI_2"), commands)
+    }
+
+    @Test fun missingSavedPortAllowsRefreshAndPinnedRenewalWithoutChoosingConsole() {
+        denyReturnFromConsole()
+        ui.runOnIdle {
+            inputs = ports.take(1)
+            deck.connect(store.saved.address)
+        }
+        ui.onNodeWithText("Return to Fire TV").assertIsFocused()
+        press(KEYCODE_BACK)
+        ui.onNodeWithText("Refresh sources").assertIsFocused()
+        ui.onNodeWithText("denied input switching", substring = true).assertIsDisplayed()
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Refresh sources").assertIsFocused()
+        assertEquals("HDMI_2", store.saved.home)
+        press(KEYCODE_DPAD_DOWN)
+        approvePinnedRenewal()
+        assertEquals("HDMI_2", store.saved.home)
+        assertEquals(listOf("HDMI_1", "HDMI_2"), commands)
+    }
+
+    @Test fun missingSavedPortStillAllowsDeliberateManualChoice() {
+        inputs = ports.take(1)
+        launch("Refresh sources")
+        ui.onNodeWithText("Pair again").assertDoesNotExist()
+        assertEquals("HDMI_2", store.saved.home)
+        press(KEYCODE_DPAD_DOWN)
+        ui.onNodeWithText("HDMI 1").assertIsFocused()
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Fire TV").assertIsFocused()
+        assertEquals("HDMI_1", store.saved.home)
+        assertTrue(commands.isEmpty())
+    }
+
+    @Test fun firstManualChoiceAndSettingsFocusTheExpectedPort() {
+        store.saved = store.saved.copy(home = null)
+        launch("HDMI 1")
+        ui.onNodeWithText("Refresh sources").assertDoesNotExist()
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Console").assertIsFocused()
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("HDMI 2").assertIsFocused()
+        ui.onNodeWithText("Refresh sources").assertDoesNotExist()
+        assertTrue(commands.isEmpty())
     }
 
     @Test fun freshOkReturnsAndBackDismissesWithoutAnExtraSwitch() {
