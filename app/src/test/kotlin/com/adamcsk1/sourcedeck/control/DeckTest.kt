@@ -2949,6 +2949,45 @@ class DeckTest {
         assertEquals(listOf(game.id, stick.id), link.switches)
     }
 
+    @Test fun lateCardSuccessWithoutForegroundKeepsFireTvSelectableAfterCancel() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(8_000)
+        runCurrent()
+        assertEquals(Problem.TIMEOUT, state.problem)
+        inject(Reply.Switched("switch-1"), sources)
+        assertEquals(game.id, state.active)
+        assertNull(state.problem)
+        assertEquals(game.id, state.away)
+        deck.cancelReturn()
+        deck.select(stick.id)
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
+    @Test fun cardSuccessJustBeforeTimeoutAlsoRespectsManualSelection() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(7_999)
+        inject(Reply.Foreground(av.appId), Reply.Switched("switch-1"), sources)
+        advanceTimeBy(2)
+        assertEquals(av.id, state.active)
+        assertNull(state.problem)
+        inject(home)
+        assertFalse(state.hasDialog)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
+    @Test fun cardSuccessKeepsManualSelectionUntilItsPortIsListed() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(Reply.Foreground(pc.appId), Reply.Switched("switch-1"))
+        inject(Reply.Sources(listOf(game, stick, pc)))
+        assertEquals(pc.id, state.active)
+        inject(home)
+        assertFalse(state.hasDialog)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
     @Test fun lateCardSuccessCannotReplaceAnotherObservedInput() = runTest {
         ready()
         deck.select(game.id)

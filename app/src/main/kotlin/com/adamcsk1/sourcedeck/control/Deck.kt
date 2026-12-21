@@ -833,19 +833,20 @@ class Deck(
 
     private fun complete(request: String) {
         val attempt = pending?.takeIf { it.request == request } ?: return
-        // A delayed acknowledgement must not overwrite a newer manual input or its Return evidence.
-        if (attempt.lateReplyOnly && attempt.operation is Operation.Switch && screen.hasDialog) return finishAwayCard()
+        val operation = attempt.operation
+        val recovery = screen.recovery
+        // Only a newer departure or an unresolved report can supersede an outgoing switch reply.
+        if (operation is Operation.Switch && recovery is Recovery.Return &&
+            (recovery.departed || foregroundReports.isNotEmpty())
+        ) return finishAwayCard()
         clearPending()
         if (attempt.afterHome == InputAfterHome.CONFIRMED) return dismissReturn()
-        val operation = attempt.operation
         // Only a newer app seen after returning home can still change the acknowledged port.
         if (operation is Operation.Switch || operation is Operation.Return && attempt.afterHome == InputAfterHome.NONE) {
             foreground = null
         }
         screen = when (operation) {
-            is Operation.Switch -> screen.copy(
-                active = operation.target, issue = screen.issue.takeUnless { it == Problem.SWITCH_TIMEOUT },
-            )
+            is Operation.Switch -> screen.copy(active = operation.target, issue = null)
             is Operation.Return -> screen.copy(active = operation.home, recovery = null, issue = null)
             Operation.ScreenOff -> screen
             Operation.ScreenOn -> screen.copy(recovery = null, issue = null)
