@@ -59,6 +59,9 @@ class DeckTest {
         val commands = mutableListOf<JSONObject>()
         val switches get() = commands.filter { it.getString("uri") == "ssap://tv/switchInput" }
             .map { it.getJSONObject("payload").getString("inputId") }
+        val foregroundChecks get() = commands.filter {
+            it.getString("type") == "request" && it.getString("uri").endsWith("/getForegroundAppInfo")
+        }.map { it.getString("id") }
         var writable = true
         var closed = false
         override fun send(message: String): Boolean {
@@ -1331,6 +1334,133 @@ class DeckTest {
         assertNull(state.away)
         assertEquals(stick.id, state.active)
         assertEquals(listOf(game.id), link.switches)
+    }
+
+    private fun checkedInput(input: Input, id: String = link.foregroundChecks.last()) =
+        checkNotNull(WebOs.parse("""{"type":"response","id":"$id","payload":{"appId":"${input.appId}"}}"""))
+
+    @Test fun silentSubscriptionStillDetectsManualReturnWithoutAnotherSwitch() = runTest {
+        ready()
+        advanceTimeBy(12_000)
+        assertTrue(link.foregroundChecks.isEmpty())
+        deck.select(game.id)
+        inject(Reply.Switched("switch-1"))
+        advanceTimeBy(4_999)
+        assertTrue(link.foregroundChecks.isEmpty())
+        advanceTimeBy(2)
+        assertEquals(1, link.foregroundChecks.size)
+        inject(checkedInput(stick))
+        assertEquals(Recovery.Return(game.id, stick.id), state.recovery)
+        advanceTimeBy(5_000)
+        inject(checkedInput(game))
+        assertEquals(Recovery.Return(game.id, stick.id, departed = true), state.recovery)
+        advanceTimeBy(5_000)
+        inject(checkedInput(stick))
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+        assertEquals(stick.id, state.active)
+        advanceTimeBy(15_000)
+        assertEquals(3, link.foregroundChecks.size)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
+    @Test fun onlyLatestCheckCanConfirmReturnAndLiveReportsTakePriority() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        advanceTimeBy(10_001)
+        val (first, second) = link.foregroundChecks
+        assertNotEquals(first, second)
+        inject(checkedInput(stick, first))
+        assertTrue(state.hasDialog)
+        inject(Reply.Foreground(av.appId), checkedInput(stick, second))
+        assertEquals(av.id, state.active)
+        assertTrue(state.hasDialog)
+        advanceTimeBy(5_000)
+        inject(checkedInput(stick))
+        assertFalse(state.hasDialog)
+        assertEquals(stick.id, state.active)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
+    @Test fun checkBeforeFreshOkCannotHideLaterReturnDenial() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        advanceTimeBy(5_001)
+        deck.returnToFireTV()
+        inject(checkedInput(stick), Reply.Rejected("switch-2"))
+        assertEquals(Problem.SWITCH, state.problem)
+        assertTrue(state.hasDialog)
+        advanceTimeBy(5_000)
+        inject(checkedInput(stick))
+        assertNull(state.problem)
+        assertFalse(state.hasDialog)
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
+    @Test fun cancelRetiresChecksEvenDuringAnotherSwitchOrScreenOff() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(5_001)
+        val stale = checkedInput(game)
+        deck.cancelReturn()
+        deck.select(game.id)
+        inject(stale, home)
+        assertEquals(Recovery.Return(game.id, stick.id), state.recovery)
+        deck.cancelReturn()
+        deck.turnScreenOff()
+        inject(Reply.ScreenChanged("screen-3"))
+        advanceTimeBy(20_000)
+        assertTrue(state.wakeDialog)
+        assertEquals(1, link.foregroundChecks.size)
+        assertEquals(listOf(game.id, game.id), link.switches)
+    }
+
+    @Test fun cancellingAtCheckDeadlineDoesNotSendAfterDialogCloses() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(5_000)
+        deck.cancelReturn()
+        runCurrent()
+        assertTrue(link.foregroundChecks.isEmpty())
+    }
+
+    @Test fun unavailableCheckLeavesSubscriptionAndBlindReturnUsable() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        advanceTimeBy(5_001)
+        inject(Reply.Rejected(link.foregroundChecks.single(), missingService = true))
+        advanceTimeBy(15_000)
+        assertEquals(1, link.foregroundChecks.size)
+        assertNull(state.problem)
+        assertTrue(state.hasDialog)
+        deck.returnToFireTV()
+        inject(home)
+        assertFalse(state.hasDialog)
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
+    @Test fun droppedCheckReconnectsBeforeCheckingAgainAndNeverRepeatsDeparture() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        link.writable = false
+        advanceTimeBy(5_001)
+        assertTrue(link.closed)
+        assertEquals(Phase.OFFLINE, state.phase)
+        advanceTimeBy(7_000)
+        assertEquals(2, links.size)
+        assertTrue(link.commands.isEmpty())
+        inject(registered)
+        advanceTimeBy(5_001)
+        inject(checkedInput(stick))
+        assertTrue(state.hasDialog)
+        inject(sources)
+        assertFalse(state.hasDialog)
+        assertEquals(stick.id, state.active)
+        assertTrue(link.switches.isEmpty())
     }
 
     @Test fun queuedDepartureBeforeCardPressCannotCloseBlindReturn() = runTest {

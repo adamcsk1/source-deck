@@ -4,7 +4,10 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import java.io.EOFException
 import java.io.IOException
 import java.net.ProtocolException
@@ -479,6 +482,27 @@ class Deck(
     }
 
     private suspend fun listen(socket: TvLink): Problem = coroutineScope {
+        // A one-shot check can fill a gap in the subscription, never override a newer report or OK.
+        var check: String? = null
+        var commandAtCheck = 0L
+        val checks = launch {
+            var sequence = 0L
+            state.map { it.recovery is Recovery.Return }.distinctUntilChanged().collectLatest { returning ->
+                if (!returning) return@collectLatest
+                while (isActive) {
+                    delay(5_000)
+                    // Back can run on the same tick, before the collector sees the dismissal.
+                    if (screen.recovery !is Recovery.Return) break
+                    val id = "${WebOs.FOREGROUND}-${++sequence}"
+                    commandAtCheck = nextRequest
+                    check = id
+                    if (!socket.send(WebOs.foreground(id))) {
+                        socket.close()
+                        break
+                    }
+                }
+            }
+        }
         // Recovery commands must still receive replies while discovery is outstanding.
         val refresh = if (screen.discovery == Discovery.LOADING) launch {
             delay(INPUT_TIMEOUT)
@@ -487,7 +511,17 @@ class Deck(
         try {
             for (reply in socket.replies) {
                 when (reply) {
-                    is Reply.Foreground -> acceptForeground(reply)
+                    is Reply.Foreground -> {
+                        check = null
+                        acceptForeground(reply)
+                    }
+                    is Reply.ForegroundCheck -> {
+                        if (reply.request != check) continue
+                        check = null
+                        if (commandAtCheck == nextRequest && screen.recovery is Recovery.Return && reply.report.appId != null) {
+                            acceptForeground(reply.report)
+                        }
+                    }
                     is Reply.Sources -> {
                         refresh?.cancel()
                         finishDiscovery(reply.inputs)
@@ -495,6 +529,11 @@ class Deck(
                     is Reply.Switched -> complete(reply.request)
                     is Reply.ScreenChanged -> complete(reply.request)
                     is Reply.Rejected -> {
+                        if (reply.request == check) {
+                            check = null
+                            if (reply.missingService) checks.cancel()
+                            continue
+                        }
                         if (reply.request == WebOs.INPUTS && screen.discovery == Discovery.LOADING) {
                             refresh?.cancel()
                             finishDiscovery(null)
@@ -507,6 +546,7 @@ class Deck(
             }
             Problem.UNREACHABLE
         } finally {
+            checks.cancel()
             refresh?.cancel()
             if (isActive && screen.discovery == Discovery.LOADING) finishDiscovery(null)
         }

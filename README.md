@@ -33,7 +33,7 @@ SourceDeck talks directly to the TV over your local network.
 | Stay on the other input | Press **Back** or choose **Cancel** to dismiss the return dialog. |
 | Listen with the screen off | Choose **Screen Off**. Release **OK** and press it again to wake the panel. **Screen On** is the only button. |
 
-One-press return depends on Fire OS keeping SourceDeck active and receiving button presses. Try it after a few minutes on another input. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. The return dialog closes when webOS reports the switch back.
+One-press return depends on Fire OS keeping SourceDeck active and receiving button presses. Try it after a few minutes on another input. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. The return dialog closes when SourceDeck detects that you switched away and back. While the dialog is open, SourceDeck listens for webOS updates and checks the active input every five seconds in case an update goes missing. The check never switches inputs.
 
 ## Install on Fire TV
 

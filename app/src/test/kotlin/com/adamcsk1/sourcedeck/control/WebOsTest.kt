@@ -36,6 +36,19 @@ class WebOsTest {
         assertEquals("HDMI_3", change.getJSONObject("payload").getString("inputId"))
     }
 
+    @Test fun foregroundCheckIsReadOnlyAndDistinctFromTheSubscription() {
+        val id = "foreground-7"
+        val check = JSONObject(WebOs.foreground(id))
+        assertEquals("request", check.getString("type"))
+        assertEquals(id, check.getString("id"))
+        assertEquals(JSONObject(WebOs.foreground()).getString("uri"), check.getString("uri"))
+        assertEquals(0, check.getJSONObject("payload").length())
+        val packet = """{"type":"response","id":"$id","payload":{"appId":"console","receivedAt":999}}"""
+        assertEquals(Reply.ForegroundCheck(id, Reply.Foreground("console", 123)), WebOs.parse(packet, 123))
+        assertEquals(Reply.Rejected(id), response(id, """{"returnValue":false,"appId":"console"}"""))
+        assertNull(response(id, """{"returnValue":"true","appId":"console"}"""))
+    }
+
     @Test fun panelCommandsKeepTvActiveAndNeverChangeTheSource() {
         for (legacy in listOf(false, true)) {
             val base = if (legacy) "ssap://com.webos.service.tv.power" else "ssap://com.webos.service.tvpower/power"
