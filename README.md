@@ -84,7 +84,9 @@ Use **Settings > Source names & icons** to customize cards on this Fire TV. Sele
 <details>
 <summary>The TV disconnected or the return button reappeared</summary>
 
-Press **OK** as soon as the button appears. Once the TV accepts registration, SourceDeck can return or wake the screen without waiting for the input list. Retries stop 48 seconds after your press, including time spent reconnecting. After a timeout, a fresh **OK** replaces the previous request. SourceDeck never repeats a switch away or Screen Off on reconnect.
+If a paired TV is unreachable, SourceDeck retries after 1, 2 and 4 seconds. It then counts down 10 seconds between attempts while **Can’t connect** is visible. Select **Try again** to reconnect immediately. Pairing and certificate errors need your attention.
+
+For **Return to Fire TV** or **Screen On**, press **OK** as soon as the button appears. Once the TV accepts registration, SourceDeck can return or wake the screen without waiting for the input list. Command retries stop 48 seconds after your press, including time spent reconnecting. After a timeout, a fresh **OK** replaces the previous request. SourceDeck never repeats a switch away or Screen Off on reconnect.
 
 SourceDeck waits up to eight seconds for a fresh input list before consulting the last known mapping. A late list can bring the return button back if you're still on another input. If cards are missing, choose **Refresh sources**.
 

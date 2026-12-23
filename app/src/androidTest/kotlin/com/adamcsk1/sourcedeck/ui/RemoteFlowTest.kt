@@ -42,6 +42,7 @@ class RemoteFlowTest {
     private var rejectWake = false
     private var prompt = false
     private var rejectDiscovery = false
+    private var unreachable = false
     private var inputs = ports
     private val store = object : ProfileStore() {
         var saved = Profile("10.0.0.1", Pairing("fixture", "paired"), "HDMI_2")
@@ -56,7 +57,7 @@ class RemoteFlowTest {
     private inner class SimulatedTv(val pin: String?, val key: String?) : TvLink {
         override val replies = Channel<Reply>(Channel.UNLIMITED)
         init {
-            replies.trySend(when {
+            if (unreachable) replies.close() else replies.trySend(when {
                 pin == null -> Reply.Certificate("a".repeat(64))
                 prompt -> Reply.Prompt
                 else -> Reply.Registered("paired")
@@ -453,6 +454,30 @@ class RemoteFlowTest {
         press(KEYCODE_DPAD_CENTER)
         ui.onNodeWithText("Console").assertIsFocused()
         assertEquals(listOf("HDMI_1", "HDMI_2"), commands)
+    }
+
+    @Test fun reconnectCountdownKeepsTryAgainFocusedAndPausesDuringForget() {
+        launch()
+        ui.runOnIdle {
+            unreachable = true
+            tv.close()
+        }
+        ui.mainClock.advanceTimeBy(7_200)
+        ui.onNodeWithText("Reconnecting in 10 seconds…").assertIsDisplayed()
+        ui.onNodeWithText("Try again").assertIsFocused()
+        ui.mainClock.advanceTimeBy(1_000)
+        ui.onNodeWithText("Reconnecting in 9 seconds…").assertIsDisplayed()
+        ui.onNodeWithText("Try again").assertIsFocused()
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Forget this TV?").assertExists()
+        ui.runOnIdle { unreachable = false }
+        ui.mainClock.advanceTimeBy(11_000)
+        ui.onNodeWithText("Cancel").assertIsFocused()
+        press(KEYCODE_BACK)
+        ui.onNodeWithText("Try again").assertIsFocused()
+        press(KEYCODE_DPAD_CENTER)
+        ui.onNodeWithText("Console").assertIsFocused()
+        assertTrue(commands.isEmpty())
     }
 
     @Test fun offlineForgetDefaultsToCancelAndPreservesSavedPairingOnBack() {

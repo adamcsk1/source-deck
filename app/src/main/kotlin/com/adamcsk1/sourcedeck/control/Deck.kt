@@ -4,6 +4,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import java.io.EOFException
 import java.io.IOException
 import java.net.ProtocolException
@@ -91,6 +92,7 @@ data class DeckState(
     internal val wakeProtected: Boolean = false,
     val address: String = profile.address,
     val certificate: String? = null,
+    val retrySeconds: Int? = null,
 ) {
     // Connection errors take priority until the same pairing is ready again.
     val problem = issue ?: Problem.SWITCH_PERMISSION.takeIf { denial != null && phase == Phase.READY }
@@ -143,6 +145,7 @@ class Deck(
 
     private val storage = store.Session()
     private val saves = Channel<Profile>(Channel.CONFLATED)
+    private val retryVisible = MutableStateFlow(false)
     private var connection: Job? = null
     private var link: TvLink? = null
     private var lastCardPress = 0L
@@ -300,6 +303,26 @@ class Deck(
         startConnection(address, saved?.fingerprint, if (pairAgain) null else saved?.key)
     }
 
+    fun retryConnection() {
+        if (screen.phase == Phase.OFFLINE) connect(screen.address)
+    }
+
+    fun setRetryVisible(visible: Boolean) {
+        retryVisible.value = visible
+        if (!visible && screen.retrySeconds != null) screen = screen.copy(retrySeconds = null)
+    }
+
+    private suspend fun waitForRetry() {
+        do {
+            retryVisible.first { it }
+            for (seconds in 10 downTo 1) {
+                screen = screen.copy(retrySeconds = seconds)
+                delay(1_000)
+                if (screen.retrySeconds == null) break
+            }
+        } while (screen.retrySeconds == null)
+    }
+
     fun reviewCertificate() {
         if (screen.problem == Problem.CERTIFICATE) startConnection(screen.address, null, null)
     }
@@ -342,7 +365,7 @@ class Deck(
         }
         val repairReason = screen.problem.takeIf { screen.repairingWake }
         screen = screen.copy(
-            address = address, certificate = null, phase = Phase.CONNECTING, issue = repairReason,
+            address = address, certificate = null, phase = Phase.CONNECTING, issue = repairReason, retrySeconds = null,
             denial = screen.denial?.takeIf { key != null },
         )
         connection = scope.launch {
@@ -350,7 +373,10 @@ class Deck(
             var clientKey = key
             while (isActive) {
                 if (clientKey != null) clientKey = pairedProfile(address, pin)?.pairing?.key ?: clientKey
-                screen = screen.copy(phase = Phase.CONNECTING, active = null, issue = repairReason.takeIf { screen.repairingWake })
+                screen = screen.copy(
+                    phase = Phase.CONNECTING, active = null, issue = repairReason.takeIf { screen.repairingWake },
+                    retrySeconds = null,
+                )
                 foreground = null
                 var stable: Job? = null
                 val issue = try {
@@ -378,12 +404,20 @@ class Deck(
                     stable?.cancel()
                 }
                 disconnect()
-                val retry = issue == Problem.UNREACHABLE && clientKey != null && retries < MAX_RETRIES
-                val repair = screen.wakeDialog && (screen.repairingWake || !retry)
+                val canRetry = issue == Problem.UNREACHABLE && clientKey != null
+                val fastRetry = canRetry && retries < MAX_RETRIES
+                val repair = screen.wakeDialog && (screen.repairingWake || !fastRetry)
+                val pairing = screen.phase == Phase.PAIRING
                 if (repair) clearPending()
                 screen = screen.copy(phase = Phase.OFFLINE, issue = issue, repairingWake = repair)
-                if (!retry) break
-                delay(1_000L shl retries++)
+                if (fastRetry) {
+                    delay(1_000L shl retries++)
+                } else {
+                    // Keep the fast retry budget exhausted until the session is stable again.
+                    if (!canRetry || repair || pairing || !screen.recoveryStored || pairedProfile(address, pin) == null) break
+                    waitForRetry()
+                    if (screen.hasDialog || !ensureCurrentProfile()) break
+                }
             }
         }
     }
@@ -963,7 +997,7 @@ class Deck(
         legacyPanel = false
         screen = screen.copy(
             phase = Phase.SETUP, knownInputs = emptyList(), active = null, recovery = null, repairingWake = false,
-            issue = null, denial = null, certificate = null,
+            issue = null, denial = null, certificate = null, retrySeconds = null,
         )
     }
 

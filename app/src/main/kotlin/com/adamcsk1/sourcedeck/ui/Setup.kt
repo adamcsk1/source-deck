@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.tv.material3.Text
 import com.adamcsk1.sourcedeck.control.*
 
@@ -181,6 +182,12 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
         }
     }
     val offline = state.phase == Phase.OFFLINE
+    if (offline && !state.hasDialog) {
+        LifecycleResumeEffect(deck) {
+            deck.setRetryVisible(true)
+            onPauseOrDispose { deck.setRetryVisible(false) }
+        }
+    }
     SplitScreen(
         title = when (state.phase) {
             Phase.PAIRING -> "Approve on your TV"
@@ -194,11 +201,14 @@ fun ConnectionScreen(state: DeckState, deck: Deck) {
         },
         extra = {
             Caption("LG webOS  ·  ${state.address}", Chalk)
+            state.retrySeconds?.let {
+                Caption("Reconnecting in $it ${if (it == 1) "second" else "seconds"}…", Mint)
+            }
             if (state.repairingWake) Caption("Use the LG remote to wake the TV. After reconnecting, press OK on Screen On.")
         },
     ) {
         if (offline) {
-            Action("Try again", Modifier.fillMaxWidth().initialFocus()) { deck.connect(state.address) }
+            Action("Try again", Modifier.fillMaxWidth().initialFocus(), onClick = deck::retryConnection)
             if (state.problem == Problem.CERTIFICATE) {
                 Action("Review certificate", Modifier.fillMaxWidth(), onClick = deck::reviewCertificate)
             } else if (state.profile.address == state.address && state.profile.pairing != null) {

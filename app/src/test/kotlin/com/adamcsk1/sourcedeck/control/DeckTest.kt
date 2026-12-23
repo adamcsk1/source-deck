@@ -3104,6 +3104,100 @@ class DeckTest {
         assertEquals(Problem.UNREACHABLE, state.problem)
     }
 
+    private fun TestScope.exhaustFastRetries() {
+        ready()
+        repeat(3) { attempt ->
+            link.close()
+            advanceTimeBy((1_000L shl attempt) + 1)
+            assertEquals(attempt + 2, links.size)
+        }
+        link.close()
+        runCurrent()
+        assertEquals(Phase.OFFLINE, state.phase)
+        deck.setRetryVisible(true)
+        runCurrent()
+    }
+
+    @Test fun visibleNetworkFailureCountsDownAndRetriesOncePerTenSeconds() = runTest {
+        exhaustFastRetries()
+        for (seconds in 10 downTo 1) {
+            assertEquals(seconds, state.retrySeconds)
+            assertEquals(4, links.size)
+            advanceTimeBy(1_000)
+            runCurrent()
+        }
+        assertEquals(5, links.size)
+        assertEquals("pin", link.pin)
+        assertEquals("saved", link.key)
+        assertNull(state.retrySeconds)
+        deck.retryConnection()
+        runCurrent()
+        assertEquals(5, links.size)
+        link.close()
+        advanceTimeBy(9_999)
+        assertEquals(1, state.retrySeconds)
+        assertEquals(5, links.size)
+        advanceTimeBy(2)
+        assertEquals(6, links.size)
+        inject(registered, home, sources)
+        assertEquals(Phase.READY, state.phase)
+        assertNull(state.retrySeconds)
+        assertTrue(link.switches.isEmpty())
+        advanceTimeBy(30_001)
+        link.close()
+        advanceTimeBy(1_001)
+        assertEquals(7, links.size)
+    }
+
+    @Test fun hidingRetryStopsCountdownAndManualRetryCancelsItsDeadline() = runTest {
+        exhaustFastRetries()
+        advanceTimeBy(9_999)
+        deck.setRetryVisible(false)
+        advanceTimeBy(20_000)
+        assertNull(state.retrySeconds)
+        assertEquals(4, links.size)
+        deck.setRetryVisible(true)
+        runCurrent()
+        assertEquals(10, state.retrySeconds)
+        advanceTimeBy(9_999)
+        deck.retryConnection()
+        runCurrent()
+        assertNull(state.retrySeconds)
+        assertEquals(5, links.size)
+        inject(registered, home, sources)
+        advanceTimeBy(20_000)
+        assertEquals(Phase.READY, state.phase)
+        assertEquals(5, links.size)
+    }
+
+    @Test fun editingTheAddressCancelsAutomaticRetries() = runTest {
+        exhaustFastRetries()
+        deck.editConnection()
+        advanceTimeBy(20_000)
+        assertEquals(Phase.SETUP, state.phase)
+        assertNull(state.retrySeconds)
+        assertEquals(4, links.size)
+    }
+
+    @Test fun visibleFailureNeverRestartsPairingOrCertificateReview() = runTest {
+        ready()
+        deck.connect(address, pairAgain = true)
+        runCurrent()
+        link.close()
+        runCurrent()
+        deck.setRetryVisible(true)
+        advanceTimeBy(30_000)
+        assertEquals(Problem.UNREACHABLE, state.problem)
+        assertEquals(2, links.size)
+        deck.retryConnection()
+        runCurrent()
+        link.replies.close(SSLPeerUnverifiedException("unverified"))
+        advanceTimeBy(30_000)
+        assertEquals(Problem.CERTIFICATE, state.problem)
+        assertEquals(3, links.size)
+        assertNull(state.retrySeconds)
+    }
+
     @Test fun establishedTlsReadFailureReauthenticatesBeforeReplayingWake() = runTest {
         ready()
         deck.turnScreenOff()
