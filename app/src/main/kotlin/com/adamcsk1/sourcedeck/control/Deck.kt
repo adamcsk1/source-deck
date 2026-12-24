@@ -518,9 +518,10 @@ class Deck(
                     is Reply.ForegroundCheck -> {
                         if (reply.request != check) continue
                         check = null
-                        if (commandAtCheck == nextRequest && screen.recovery is Recovery.Return && reply.report.appId != null) {
-                            acceptForeground(reply.report)
-                        }
+                        val report = reply.report
+                        if (commandAtCheck != nextRequest || report.appId == null) continue
+                        // A rejection can hide Return while a timely departure is still in flight.
+                        if (trackedRecovery(report.receivedAt ?: nowMillis()) is Recovery.Return) acceptForeground(report)
                     }
                     is Reply.Sources -> {
                         refresh?.cancel()

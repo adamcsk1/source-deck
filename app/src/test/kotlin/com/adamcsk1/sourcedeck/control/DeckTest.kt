@@ -1399,6 +1399,39 @@ class DeckTest {
         assertEquals(listOf(game.id, stick.id), link.switches)
     }
 
+    @Test fun checkReceivedBeforeRejectionDeadlineRestoresBlindReturnEvenIfProcessedLate() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(5_001)
+        val check = link.foregroundChecks.single()
+        val rejectedAt = testScheduler.currentTime
+        inject(deniedSwitch("switch-1"))
+        assertFalse(state.hasDialog)
+        advanceTimeBy(2_100)
+        inject(Reply.ForegroundCheck(check, away.copy(receivedAt = rejectedAt + 1_999)))
+        assertEquals(Recovery.Return(game.id, stick.id, departed = true), state.recovery)
+        assertEquals(game.id, state.active)
+        assertNull(state.problem)
+        assertEquals(listOf(game.id), link.switches)
+        deck.returnToFireTV()
+        assertEquals(listOf(game.id, stick.id), link.switches)
+        inject(home)
+        assertFalse(state.hasDialog)
+    }
+
+    @Test fun checkAtRejectionDeadlineCannotReopenReturn() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(5_001)
+        inject(Reply.Rejected("switch-1"))
+        advanceTimeBy(2_000)
+        inject(checkedInput(game))
+        assertFalse(state.hasDialog)
+        assertEquals(Problem.SWITCH, state.problem)
+        deck.returnToFireTV()
+        assertEquals(listOf(game.id), link.switches)
+    }
+
     @Test fun cancelRetiresChecksEvenDuringAnotherSwitchOrScreenOff() = runTest {
         ready()
         deck.select(game.id)
