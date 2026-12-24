@@ -316,6 +316,8 @@ class Deck(
     }
 
     private suspend fun waitForRetry() {
+        // A drop can race the write of a renewed key. Never count down against the old one.
+        state.first { it.recoveryStored }
         do {
             retryVisible.first { it }
             for (seconds in 10 downTo 1) {
@@ -417,7 +419,7 @@ class Deck(
                     delay(1_000L shl retries++)
                 } else {
                     // Keep the fast retry budget exhausted until the session is stable again.
-                    if (!canRetry || repair || pairing || !screen.recoveryStored || pairedProfile(address, pin) == null) break
+                    if (!canRetry || repair || pairing || pairedProfile(address, pin) == null) break
                     waitForRetry()
                     if (screen.hasDialog || !ensureCurrentProfile()) break
                 }
@@ -474,6 +476,8 @@ class Deck(
                 active = null,
             )
             unexpired?.let { send(it.copy(retriesLeft = it.retriesLeft - 1)) }
+        } else if (screen.phase == Phase.PAIRING) {
+            screen = screen.copy(phase = Phase.CONNECTING)
         }
         if (!socket.send(WebOs.foreground()) || !socket.send(WebOs.inputs())) return Problem.UNREACHABLE
         if (!recovering && !loadInputs(socket, candidate, previous == null)) return Problem.INPUTS

@@ -3333,6 +3333,71 @@ class DeckTest {
         assertEquals(5, links.size)
     }
 
+    @Test fun slowRetryWaitsForRotatedKeySaveThenCountsTenSeconds() = runTest {
+        exhaustFastRetries()
+        advanceTimeBy(10_001)
+        val gate = CompletableDeferred<Unit>()
+        store.saving = gate
+        inject(Reply.Registered("rotated"), home, sources)
+        link.close()
+        advanceTimeBy(15_000)
+        assertTrue(state.savingRecovery)
+        assertNull(state.retrySeconds)
+        assertEquals(5, links.size)
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(state.recoveryStored)
+        assertEquals(10, state.retrySeconds)
+        advanceTimeBy(9_999)
+        assertEquals(5, links.size)
+        advanceTimeBy(2)
+        assertEquals(6, links.size)
+        assertEquals("rotated", link.key)
+        assertEquals("pin", link.pin)
+        inject(Reply.Registered(null), home, sources)
+        assertEquals(Phase.READY, state.phase)
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun failedCredentialSaveRequiresSuccessfulRetryAndVisibleScreen() = runTest {
+        exhaustFastRetries()
+        advanceTimeBy(10_001)
+        deck.setRetryVisible(false)
+        store.broken = true
+        inject(Reply.Registered("rotated"))
+        link.close()
+        advanceTimeBy(15_000)
+        assertEquals(StorageFailure.SAVE, state.storageFailure)
+        assertNull(state.retrySeconds)
+        store.broken = false
+        deck.retrySave()
+        advanceTimeBy(15_000)
+        assertTrue(state.recoveryStored)
+        assertNull(state.retrySeconds)
+        assertEquals(5, links.size)
+        deck.setRetryVisible(true)
+        runCurrent()
+        assertEquals(10, state.retrySeconds)
+    }
+
+    @Test fun approvedPromptAllowsSlowRetryEvenBeforeDiscovery() = runTest {
+        exhaustFastRetries()
+        advanceTimeBy(10_001)
+        inject(Reply.Prompt, Reply.Registered("renewed"))
+        assertTrue(state.recoveryStored)
+        link.close()
+        runCurrent()
+        assertEquals(10, state.retrySeconds)
+        advanceTimeBy(10_001)
+        assertEquals("renewed", link.key)
+        inject(Reply.Prompt)
+        link.close()
+        advanceTimeBy(15_000)
+        assertEquals(Phase.OFFLINE, state.phase)
+        assertNull(state.retrySeconds)
+        assertEquals(6, links.size)
+    }
+
     @Test fun editingTheAddressCancelsAutomaticRetries() = runTest {
         exhaustFastRetries()
         deck.editConnection()
