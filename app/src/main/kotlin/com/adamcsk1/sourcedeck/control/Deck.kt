@@ -4,6 +4,10 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import java.io.EOFException
 import java.io.IOException
 import java.net.ProtocolException
@@ -91,6 +95,7 @@ data class DeckState(
     internal val wakeProtected: Boolean = false,
     val address: String = profile.address,
     val certificate: String? = null,
+    val retrySeconds: Int? = null,
 ) {
     // Connection errors take priority until the same pairing is ready again.
     val problem = issue ?: Problem.SWITCH_PERMISSION.takeIf { denial != null && phase == Phase.READY }
@@ -143,6 +148,7 @@ class Deck(
 
     private val storage = store.Session()
     private val saves = Channel<Profile>(Channel.CONFLATED)
+    private val retryVisible = MutableStateFlow(false)
     private var connection: Job? = null
     private var link: TvLink? = null
     private var lastCardPress = 0L
@@ -300,6 +306,28 @@ class Deck(
         startConnection(address, saved?.fingerprint, if (pairAgain) null else saved?.key)
     }
 
+    fun retryConnection() {
+        if (screen.phase == Phase.OFFLINE) connect(screen.address)
+    }
+
+    fun setRetryVisible(visible: Boolean) {
+        retryVisible.value = visible
+        if (!visible && screen.retrySeconds != null) screen = screen.copy(retrySeconds = null)
+    }
+
+    private suspend fun waitForRetry() {
+        // A drop can race the write of a renewed key. Never count down against the old one.
+        state.first { it.recoveryStored }
+        do {
+            retryVisible.first { it }
+            for (seconds in 10 downTo 1) {
+                screen = screen.copy(retrySeconds = seconds)
+                delay(1_000)
+                if (screen.retrySeconds == null) break
+            }
+        } while (screen.retrySeconds == null)
+    }
+
     fun reviewCertificate() {
         if (screen.problem == Problem.CERTIFICATE) startConnection(screen.address, null, null)
     }
@@ -342,7 +370,7 @@ class Deck(
         }
         val repairReason = screen.problem.takeIf { screen.repairingWake }
         screen = screen.copy(
-            address = address, certificate = null, phase = Phase.CONNECTING, issue = repairReason,
+            address = address, certificate = null, phase = Phase.CONNECTING, issue = repairReason, retrySeconds = null,
             denial = screen.denial?.takeIf { key != null },
         )
         connection = scope.launch {
@@ -350,7 +378,10 @@ class Deck(
             var clientKey = key
             while (isActive) {
                 if (clientKey != null) clientKey = pairedProfile(address, pin)?.pairing?.key ?: clientKey
-                screen = screen.copy(phase = Phase.CONNECTING, active = null, issue = repairReason.takeIf { screen.repairingWake })
+                screen = screen.copy(
+                    phase = Phase.CONNECTING, active = null, issue = repairReason.takeIf { screen.repairingWake },
+                    retrySeconds = null,
+                )
                 foreground = null
                 var stable: Job? = null
                 val issue = try {
@@ -378,12 +409,20 @@ class Deck(
                     stable?.cancel()
                 }
                 disconnect()
-                val retry = issue == Problem.UNREACHABLE && clientKey != null && retries < MAX_RETRIES
-                val repair = screen.wakeDialog && (screen.repairingWake || !retry)
+                val canRetry = issue == Problem.UNREACHABLE && clientKey != null
+                val fastRetry = canRetry && retries < MAX_RETRIES
+                val repair = screen.wakeDialog && (screen.repairingWake || !fastRetry)
+                val pairing = screen.phase == Phase.PAIRING
                 if (repair) clearPending()
                 screen = screen.copy(phase = Phase.OFFLINE, issue = issue, repairingWake = repair)
-                if (!retry) break
-                delay(1_000L shl retries++)
+                if (fastRetry) {
+                    delay(1_000L shl retries++)
+                } else {
+                    // Keep the fast retry budget exhausted until the session is stable again.
+                    if (!canRetry || repair || pairing || pairedProfile(address, pin) == null) break
+                    waitForRetry()
+                    if (screen.hasDialog || !ensureCurrentProfile()) break
+                }
             }
         }
     }
@@ -437,6 +476,8 @@ class Deck(
                 active = null,
             )
             unexpired?.let { send(it.copy(retriesLeft = it.retriesLeft - 1)) }
+        } else if (screen.phase == Phase.PAIRING) {
+            screen = screen.copy(phase = Phase.CONNECTING)
         }
         if (!socket.send(WebOs.foreground()) || !socket.send(WebOs.inputs())) return Problem.UNREACHABLE
         if (!recovering && !loadInputs(socket, candidate, previous == null)) return Problem.INPUTS
@@ -445,6 +486,28 @@ class Deck(
     }
 
     private suspend fun listen(socket: TvLink): Problem = coroutineScope {
+        // A one-shot check can fill a gap in the subscription, never override a newer report or OK.
+        fun checkId(number: Long) = "${WebOs.FOREGROUND}-$number"
+        var sequence = 0L
+        var check: String? = null
+        var commandAtCheck = 0L
+        val checks = launch {
+            state.map { it.recovery is Recovery.Return }.distinctUntilChanged().collectLatest { returning ->
+                if (!returning) return@collectLatest
+                while (isActive) {
+                    delay(5_000)
+                    // Back can run on the same tick, before the collector sees the dismissal.
+                    if (screen.recovery !is Recovery.Return) break
+                    val id = checkId(++sequence)
+                    commandAtCheck = nextRequest
+                    check = id
+                    if (!socket.send(WebOs.foreground(id))) {
+                        socket.close()
+                        break
+                    }
+                }
+            }
+        }
         // Recovery commands must still receive replies while discovery is outstanding.
         val refresh = if (screen.discovery == Discovery.LOADING) launch {
             delay(INPUT_TIMEOUT)
@@ -453,7 +516,18 @@ class Deck(
         try {
             for (reply in socket.replies) {
                 when (reply) {
-                    is Reply.Foreground -> acceptForeground(reply)
+                    is Reply.Foreground -> {
+                        check = null
+                        acceptForeground(reply)
+                    }
+                    is Reply.ForegroundCheck -> {
+                        if (reply.request != check) continue
+                        check = null
+                        val report = reply.report
+                        if (commandAtCheck != nextRequest || report.appId == null) continue
+                        // A rejection can hide Return while a timely departure is still in flight.
+                        if (trackedRecovery(report.receivedAt ?: nowMillis()) is Recovery.Return) acceptForeground(report)
+                    }
                     is Reply.Sources -> {
                         refresh?.cancel()
                         finishDiscovery(reply.inputs)
@@ -461,6 +535,13 @@ class Deck(
                     is Reply.Switched -> complete(reply.request)
                     is Reply.ScreenChanged -> complete(reply.request)
                     is Reply.Rejected -> {
+                        // A newer reading supersedes the input, not a denial for this session.
+                        val number = reply.request.substringAfter('-').toLongOrNull()
+                        if (number != null && number in 1..sequence && reply.request == checkId(number)) {
+                            if (reply.request == check) check = null
+                            if (reply.missingService || reply.checkPermissionDenied) checks.cancel()
+                            continue
+                        }
                         if (reply.request == WebOs.INPUTS && screen.discovery == Discovery.LOADING) {
                             refresh?.cancel()
                             finishDiscovery(null)
@@ -473,6 +554,7 @@ class Deck(
             }
             Problem.UNREACHABLE
         } finally {
+            checks.cancel()
             refresh?.cancel()
             if (isActive && screen.discovery == Discovery.LOADING) finishDiscovery(null)
         }
@@ -737,7 +819,7 @@ class Deck(
         val attempt = pending ?: return
         val selection = attempt.operation as? Operation.Switch ?: return
         if (selection.target != input) return
-        if (screen.hasDialog) finishAwayCard() else attempt.request?.let(::complete)
+        if (screen.hasDialog) finishAwayCard() else complete(attempt)
     }
 
     private fun finishAwayCard() {
@@ -850,7 +932,10 @@ class Deck(
     }
 
     private fun complete(request: String) {
-        val attempt = pending?.takeIf { it.request == request } ?: return
+        pending?.takeIf { it.request == request }?.let(::complete)
+    }
+
+    private fun complete(attempt: Pending) {
         val operation = attempt.operation
         val recovery = screen.recovery
         // Only a newer departure or an unresolved report can supersede an outgoing switch reply.
@@ -873,8 +958,13 @@ class Deck(
 
     private fun reject(reply: Reply.Rejected, sent: Boolean = true): Problem? {
         val attempt = pending?.takeIf { it.request == reply.request } ?: return null
-        if (attempt.lateReplyOnly && !reply.switchPermissionDenied) {
-            clearCommand()
+        val receivedAt = reply.receivedAt ?: nowMillis()
+        // The timeout can run while a timely card rejection is queued on the main thread.
+        val timelyCard = attempt.operation is Operation.Switch && receivedAt < lastCardPress + COMMAND_TIMEOUT
+        if (attempt.lateReplyOnly && !reply.switchPermissionDenied && !timelyCard) {
+            // Retire the rejected request ID, but keep the card target for input confirmation.
+            if (attempt.operation is Operation.Switch) pending = attempt.copy(request = null)
+            else clearCommand()
             return null
         }
         if (!attempt.lateReplyOnly && unexpired == null) return null
@@ -890,7 +980,7 @@ class Deck(
         screen = when (attempt.operation) {
             is Operation.Switch -> {
                 val action = screen.recovery as? Recovery.Return
-                val expiresAt = (reply.receivedAt ?: nowMillis()) + REJECTION_WINDOW
+                val expiresAt = receivedAt + REJECTION_WINDOW
                 if (sent && action != null && !action.departed) {
                     // webOS may announce the actual departure just after rejecting the switch.
                     rejectedSwitch = RejectedSwitch(action, expiresAt)
@@ -936,7 +1026,8 @@ class Deck(
     }
 
     fun cancelReturn() {
-        if (trackedRecovery() !is Recovery.Return) return
+        // A report received before the rejection deadline may still be queued after it expires.
+        if (rejectedSwitch == null && trackedRecovery() !is Recovery.Return) return
         clearPending()
         dismissReturn()
     }
@@ -963,7 +1054,7 @@ class Deck(
         legacyPanel = false
         screen = screen.copy(
             phase = Phase.SETUP, knownInputs = emptyList(), active = null, recovery = null, repairingWake = false,
-            issue = null, denial = null, certificate = null,
+            issue = null, denial = null, certificate = null, retrySeconds = null,
         )
     }
 

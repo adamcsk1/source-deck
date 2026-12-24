@@ -13,6 +13,7 @@ sealed interface Reply {
     data class Registered(val key: String?) : Reply
     data class Sources(val inputs: List<Input>) : Reply
     data class Foreground(val appId: String?, val receivedAt: Long? = null) : Reply
+    data class ForegroundCheck(val request: String, val report: Foreground) : Reply
     data class Switched(val request: String) : Reply
     data class ScreenChanged(val request: String) : Reply
     data class Rejected(
@@ -20,6 +21,7 @@ sealed interface Reply {
         val missingService: Boolean = false,
         val receivedAt: Long? = null,
         val switchPermissionDenied: Boolean = false,
+        val checkPermissionDenied: Boolean = false,
     ) : Reply
 }
 
@@ -53,7 +55,8 @@ object WebOs {
 
     fun inputs() = request(INPUTS, "tv/getExternalInputList")
 
-    fun foreground() = request(FOREGROUND, "com.webos.applicationManager/getForegroundAppInfo", true)
+    fun foreground(id: String = FOREGROUND) =
+        request(id, "com.webos.applicationManager/getForegroundAppInfo", subscribe = id == FOREGROUND)
 
     fun switch(request: String, inputId: String) =
         request(request, "tv/switchInput", payload = JSONObject().put("inputId", inputId))
@@ -109,6 +112,7 @@ object WebOs {
             return Reply.Rejected(
                 id, missingService = error.startsWith("404 "), receivedAt = receivedAt,
                 switchPermissionDenied = id.startsWith("switch-") && error.startsWith("401 "),
+                checkPermissionDenied = id.startsWith("$FOREGROUND-") && error.startsWith("401 "),
             )
         }
         if (payload == null) return null
@@ -123,6 +127,7 @@ object WebOs {
                 ?: Reply.Rejected(id)
             FOREGROUND -> Reply.Foreground(payload.appId(), receivedAt)
             else -> when {
+                id.startsWith("$FOREGROUND-") -> Reply.ForegroundCheck(id, Reply.Foreground(payload.appId(), receivedAt))
                 result != true -> null
                 id.startsWith("switch-") -> Reply.Switched(id)
                 id.startsWith("screen-") -> Reply.ScreenChanged(id)

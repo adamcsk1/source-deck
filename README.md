@@ -33,7 +33,7 @@ SourceDeck talks directly to the TV over your local network.
 | Stay on the other input | Press **Back** or choose **Cancel** to dismiss the return dialog. |
 | Listen with the screen off | Choose **Screen Off**. Release **OK** and press it again to wake the panel. **Screen On** is the only button. |
 
-One-press return depends on Fire OS keeping SourceDeck active and receiving button presses. Try it after a few minutes on another input. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. The return dialog closes when webOS reports the switch back.
+One-press return depends on Fire OS keeping SourceDeck active and receiving button presses. Try it after a few minutes on another input. If Fire TV sleeps or the app loses focus, select its HDMI port with the LG remote. The return dialog closes when SourceDeck detects that you switched away and back. While the dialog is open, SourceDeck listens for webOS updates and checks the active input every five seconds in case an update goes missing. The check never switches inputs.
 
 ## Install on Fire TV
 
@@ -84,7 +84,9 @@ Use **Settings > Source names & icons** to customize cards on this Fire TV. Sele
 <details>
 <summary>The TV disconnected or the return button reappeared</summary>
 
-Press **OK** as soon as the button appears. Once the TV accepts registration, SourceDeck can return or wake the screen without waiting for the input list. Retries stop 48 seconds after your press, including time spent reconnecting. After a timeout, a fresh **OK** replaces the previous request. SourceDeck never repeats a switch away or Screen Off on reconnect.
+If a paired TV is unreachable, SourceDeck retries after 1, 2 and 4 seconds. It then counts down 10 seconds between attempts while **Can’t connect** is visible. Select **Try again** to reconnect immediately. Pairing and certificate errors need your attention.
+
+For **Return to Fire TV** or **Screen On**, press **OK** as soon as the button appears. Once the TV accepts registration, SourceDeck can return or wake the screen without waiting for the input list. Command retries stop 48 seconds after your press, including time spent reconnecting. After a timeout, a fresh **OK** replaces the previous request. SourceDeck never repeats a switch away or Screen Off on reconnect.
 
 SourceDeck waits up to eight seconds for a fresh input list before consulting the last known mapping. A late list can bring the return button back if you're still on another input. If cards are missing, choose **Refresh sources**.
 
