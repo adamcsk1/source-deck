@@ -1026,7 +1026,8 @@ class Deck(
     }
 
     fun cancelReturn() {
-        if (trackedRecovery() !is Recovery.Return) return
+        // A report received before the rejection deadline may still be queued after it expires.
+        if (rejectedSwitch == null && trackedRecovery() !is Recovery.Return) return
         clearPending()
         dismissReturn()
     }

@@ -1507,6 +1507,27 @@ class DeckTest {
         assertTrue(link.foregroundChecks.isEmpty())
     }
 
+    @Test fun cancelRetiresQueuedCheckEvenAfterRejectionWindowElapsed() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(5_001)
+        val rejectedAt = testScheduler.currentTime
+        advanceTimeBy(2_000)
+        inject(Reply.Rejected("switch-1", receivedAt = rejectedAt))
+        val check = Reply.ForegroundCheck(link.foregroundChecks.single(), away.copy(receivedAt = rejectedAt + 1_999))
+        link.replies.trySend(check).getOrThrow()
+        deck.cancelReturn()
+        runCurrent()
+        assertFalse(state.hasDialog)
+        inject(check.report)
+        assertFalse(state.hasDialog)
+        assertNull(recovery.value)
+        deck.returnToFireTV()
+        advanceTimeBy(10_001)
+        assertEquals(1, link.foregroundChecks.size)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
     @Test fun unavailableCheckLeavesSubscriptionAndBlindReturnUsable() = runTest {
         ready()
         deck.select(game.id)
