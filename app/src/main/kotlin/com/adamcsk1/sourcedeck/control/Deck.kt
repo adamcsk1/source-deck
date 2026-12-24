@@ -955,7 +955,10 @@ class Deck(
 
     private fun reject(reply: Reply.Rejected, sent: Boolean = true): Problem? {
         val attempt = pending?.takeIf { it.request == reply.request } ?: return null
-        if (attempt.lateReplyOnly && !reply.switchPermissionDenied) {
+        val receivedAt = reply.receivedAt ?: nowMillis()
+        // The timeout can run while a timely card rejection is queued on the main thread.
+        val timelyCard = attempt.operation is Operation.Switch && receivedAt < lastCardPress + COMMAND_TIMEOUT
+        if (attempt.lateReplyOnly && !reply.switchPermissionDenied && !timelyCard) {
             clearCommand()
             return null
         }
@@ -972,7 +975,7 @@ class Deck(
         screen = when (attempt.operation) {
             is Operation.Switch -> {
                 val action = screen.recovery as? Recovery.Return
-                val expiresAt = (reply.receivedAt ?: nowMillis()) + REJECTION_WINDOW
+                val expiresAt = receivedAt + REJECTION_WINDOW
                 if (sent && action != null && !action.departed) {
                     // webOS may announce the actual departure just after rejecting the switch.
                     rejectedSwitch = RejectedSwitch(action, expiresAt)

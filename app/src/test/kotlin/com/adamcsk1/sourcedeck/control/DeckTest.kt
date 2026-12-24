@@ -1432,6 +1432,38 @@ class DeckTest {
         assertEquals(listOf(game.id), link.switches)
     }
 
+    @Test fun rejectionReceivedBeforeCardTimeoutStillAllowsTimelyCheckWhenBothAreQueued() = runTest {
+        ready()
+        advanceTimeBy(500)
+        val pressed = testScheduler.currentTime
+        deck.select(game.id)
+        advanceTimeBy(9_999)
+        assertEquals(Problem.TIMEOUT, state.problem)
+        inject(Reply.Rejected("switch-1", receivedAt = pressed + 7_999))
+        assertFalse(state.hasDialog)
+        assertEquals(Problem.SWITCH, state.problem)
+        inject(Reply.ForegroundCheck(link.foregroundChecks.single(), away.copy(receivedAt = pressed + 9_998)))
+        assertEquals(Recovery.Return(game.id, stick.id, departed = true), state.recovery)
+        assertNull(state.problem)
+        advanceTimeBy(5_001)
+        inject(checkedInput(stick))
+        assertFalse(state.hasDialog)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
+    @Test fun genericRejectionAtCardTimeoutPreservesBlindReturn() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(8_001)
+        inject(Reply.Rejected("switch-1", receivedAt = 8_000))
+        assertEquals(Problem.TIMEOUT, state.problem)
+        assertTrue(state.hasDialog)
+        deck.returnToFireTV()
+        inject(Reply.Switched("switch-2"))
+        assertFalse(state.hasDialog)
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
     @Test fun cancelRetiresChecksEvenDuringAnotherSwitchOrScreenOff() = runTest {
         ready()
         deck.select(game.id)
