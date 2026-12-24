@@ -1475,6 +1475,62 @@ class DeckTest {
         assertEquals(listOf(game.id, stick.id), link.switches)
     }
 
+    private fun deniedCheck(id: String) =
+        checkNotNull(WebOs.parse("""{"type":"error","id":"$id","error":"401 insufficient permissions"}"""))
+
+    @Test fun deniedForegroundCheckStopsOnlyPollingUntilReauthentication() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        advanceTimeBy(5_001)
+        inject(deniedCheck(link.foregroundChecks.single()))
+        advanceTimeBy(60_000)
+        assertEquals(1, link.foregroundChecks.size)
+        assertNull(state.problem)
+        assertTrue(state.hasDialog)
+        inject(home)
+        assertFalse(state.hasDialog)
+        deck.select(game.id)
+        inject(away)
+        advanceTimeBy(10_001)
+        assertEquals(1, link.foregroundChecks.size)
+        assertEquals(listOf(game.id, game.id), link.switches)
+        link.close()
+        advanceTimeBy(7_000)
+        assertTrue(link.commands.isEmpty())
+        inject(registered, sources)
+        advanceTimeBy(5_001)
+        inject(checkedInput(stick))
+        assertFalse(state.hasDialog)
+        assertTrue(link.switches.isEmpty())
+    }
+
+    @Test fun liveInputUpdateDoesNotMaskCheckPermissionDenial() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(5_001)
+        inject(away, deniedCheck(link.foregroundChecks.single()))
+        advanceTimeBy(10_000)
+        assertEquals(1, link.foregroundChecks.size)
+        deck.returnToFireTV()
+        assertEquals(listOf(game.id, stick.id), link.switches)
+    }
+
+    @Test fun onlyDenialOfAnIssuedCheckStopsPollingEvenIfDelayed() = runTest {
+        ready()
+        deck.select(game.id)
+        inject(away)
+        advanceTimeBy(5_001)
+        inject(Reply.Rejected(link.foregroundChecks.single()), deniedCheck("foreground-99"))
+        advanceTimeBy(10_000)
+        assertEquals(3, link.foregroundChecks.size)
+        inject(deniedCheck(link.foregroundChecks[1]))
+        advanceTimeBy(10_000)
+        assertEquals(3, link.foregroundChecks.size)
+        inject(home)
+        assertFalse(state.hasDialog)
+    }
+
     @Test fun droppedCheckReconnectsBeforeCheckingAgainAndNeverRepeatsDeparture() = runTest {
         ready()
         deck.select(game.id)

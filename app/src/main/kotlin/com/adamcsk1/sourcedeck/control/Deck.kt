@@ -487,17 +487,18 @@ class Deck(
 
     private suspend fun listen(socket: TvLink): Problem = coroutineScope {
         // A one-shot check can fill a gap in the subscription, never override a newer report or OK.
+        fun checkId(number: Long) = "${WebOs.FOREGROUND}-$number"
+        var sequence = 0L
         var check: String? = null
         var commandAtCheck = 0L
         val checks = launch {
-            var sequence = 0L
             state.map { it.recovery is Recovery.Return }.distinctUntilChanged().collectLatest { returning ->
                 if (!returning) return@collectLatest
                 while (isActive) {
                     delay(5_000)
                     // Back can run on the same tick, before the collector sees the dismissal.
                     if (screen.recovery !is Recovery.Return) break
-                    val id = "${WebOs.FOREGROUND}-${++sequence}"
+                    val id = checkId(++sequence)
                     commandAtCheck = nextRequest
                     check = id
                     if (!socket.send(WebOs.foreground(id))) {
@@ -534,9 +535,11 @@ class Deck(
                     is Reply.Switched -> complete(reply.request)
                     is Reply.ScreenChanged -> complete(reply.request)
                     is Reply.Rejected -> {
-                        if (reply.request == check) {
-                            check = null
-                            if (reply.missingService) checks.cancel()
+                        // A newer reading supersedes the input, not a denial for this session.
+                        val number = reply.request.substringAfter('-').toLongOrNull()
+                        if (number != null && number in 1..sequence && reply.request == checkId(number)) {
+                            if (reply.request == check) check = null
+                            if (reply.missingService || reply.checkPermissionDenied) checks.cancel()
                             continue
                         }
                         if (reply.request == WebOs.INPUTS && screen.discovery == Discovery.LOADING) {

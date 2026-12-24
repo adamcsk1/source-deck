@@ -46,6 +46,10 @@ class WebOsTest {
         val packet = """{"type":"response","id":"$id","payload":{"appId":"console","receivedAt":999}}"""
         assertEquals(Reply.ForegroundCheck(id, Reply.Foreground("console", 123)), WebOs.parse(packet, 123))
         assertEquals(Reply.Rejected(id), response(id, """{"returnValue":false,"appId":"console"}"""))
+        assertEquals(
+            Reply.Rejected(id, receivedAt = 123, checkPermissionDenied = true),
+            WebOs.parse("""{"type":"error","id":"$id","error":"401 insufficient permissions"}""", 123),
+        )
         assertNull(response(id, """{"returnValue":"true","appId":"console"}"""))
     }
 

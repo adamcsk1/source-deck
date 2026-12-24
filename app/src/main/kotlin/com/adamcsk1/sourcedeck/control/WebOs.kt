@@ -21,6 +21,7 @@ sealed interface Reply {
         val missingService: Boolean = false,
         val receivedAt: Long? = null,
         val switchPermissionDenied: Boolean = false,
+        val checkPermissionDenied: Boolean = false,
     ) : Reply
 }
 
@@ -111,6 +112,7 @@ object WebOs {
             return Reply.Rejected(
                 id, missingService = error.startsWith("404 "), receivedAt = receivedAt,
                 switchPermissionDenied = id.startsWith("switch-") && error.startsWith("401 "),
+                checkPermissionDenied = id.startsWith("$FOREGROUND-") && error.startsWith("401 "),
             )
         }
         if (payload == null) return null
