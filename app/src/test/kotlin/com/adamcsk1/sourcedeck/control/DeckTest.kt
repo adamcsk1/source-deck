@@ -1464,6 +1464,22 @@ class DeckTest {
         assertEquals(listOf(game.id, stick.id), link.switches)
     }
 
+    @Test fun checkCanConfirmTimedOutCardAfterRejectionRetiresItsRequest() = runTest {
+        ready()
+        deck.select(game.id)
+        advanceTimeBy(8_001)
+        inject(Reply.Rejected("switch-1"), Reply.Switched("switch-1"))
+        assertEquals(stick.id, state.active)
+        assertEquals(Problem.TIMEOUT, state.problem)
+        inject(checkedInput(game))
+        assertEquals(game.id, state.active)
+        assertNull(state.problem)
+        assertTrue(state.hasDialog)
+        inject(home)
+        assertFalse(state.hasDialog)
+        assertEquals(listOf(game.id), link.switches)
+    }
+
     @Test fun cancelRetiresChecksEvenDuringAnotherSwitchOrScreenOff() = runTest {
         ready()
         deck.select(game.id)
@@ -1671,6 +1687,20 @@ class DeckTest {
         inject(home)
         assertEquals(stick.id, state.active)
         assertNull(state.problem)
+        assertEquals(listOf(stick.id), link.switches)
+    }
+
+    @Test fun lateHomeCardRejectionDoesNotMaskConfirmationOfTheSelectedPort() = runTest {
+        ready()
+        inject(away)
+        deck.select(stick.id)
+        advanceTimeBy(8_001)
+        inject(Reply.Rejected("switch-1"), Reply.Switched("switch-1"), Reply.Foreground(av.appId))
+        assertEquals(Problem.SWITCH_TIMEOUT, state.problem)
+        inject(home)
+        assertEquals(stick.id, state.active)
+        assertNull(state.problem)
+        assertFalse(state.hasDialog)
         assertEquals(listOf(stick.id), link.switches)
     }
 

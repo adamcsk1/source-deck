@@ -819,7 +819,7 @@ class Deck(
         val attempt = pending ?: return
         val selection = attempt.operation as? Operation.Switch ?: return
         if (selection.target != input) return
-        if (screen.hasDialog) finishAwayCard() else attempt.request?.let(::complete)
+        if (screen.hasDialog) finishAwayCard() else complete(attempt)
     }
 
     private fun finishAwayCard() {
@@ -932,7 +932,10 @@ class Deck(
     }
 
     private fun complete(request: String) {
-        val attempt = pending?.takeIf { it.request == request } ?: return
+        pending?.takeIf { it.request == request }?.let(::complete)
+    }
+
+    private fun complete(attempt: Pending) {
         val operation = attempt.operation
         val recovery = screen.recovery
         // Only a newer departure or an unresolved report can supersede an outgoing switch reply.
@@ -959,7 +962,9 @@ class Deck(
         // The timeout can run while a timely card rejection is queued on the main thread.
         val timelyCard = attempt.operation is Operation.Switch && receivedAt < lastCardPress + COMMAND_TIMEOUT
         if (attempt.lateReplyOnly && !reply.switchPermissionDenied && !timelyCard) {
-            clearCommand()
+            // Retire the rejected request ID, but keep the card target for input confirmation.
+            if (attempt.operation is Operation.Switch) pending = attempt.copy(request = null)
+            else clearCommand()
             return null
         }
         if (!attempt.lateReplyOnly && unexpired == null) return null
